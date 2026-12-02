@@ -1,0 +1,12 @@
+services:
+  viewer:
+    build: .
+    image: pst-viewer:local
+    ports:
+      # Loopback only on purpose; do not expose this on a LAN.
+      - "127.0.0.1:8000:8000"
+    environment:
+      PST_PATH: /data/${PST_FILE:-archive.pst}
+    volumes:
+      - ./data:/data:ro
+    restart: unless-stopped

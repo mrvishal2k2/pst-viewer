@@ -1,0 +1,75 @@
+PST Viewer
+Copyright (C) 2026 the PST Viewer contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version. See LICENSE for the full text.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+
+Third-party components
+----------------------
+
+- libpff / pypff — LGPL-3.0-or-later.
+  Copyright (C) 2008-2024 Joachim Metz and the libyal contributors.
+  Source: https://github.com/libyal/libpff (the Python binding is the `pypff/`
+  directory in that repository, published as the `libpff-python` wheel).
+  License texts: `licenses/GPL-3.0.txt` and `licenses/LGPL-3.0.txt`.
+  The desktop bundle ships the unmodified `pypff` extension from the
+  libpff-python wheel, which statically links libpff and zlib.
+
+  The AGPL does not replace the LGPL obligations for that binary. The bundle
+  includes these notices and license texts. The upstream source is available at
+  the link above, and the build is reproducible with `desktop/build.sh` (or
+  `desktop/build_windows.ps1`). Distributors who modify libpff or pypff must
+  publish those changes under the LGPL. If you redistribute the statically
+  linked bundle, verify that your packaging gives recipients a practical way to
+  replace the library (for example by shipping a shared pypff build or by
+  providing the object files and build steps needed to relink). See
+  `licenses/README.md` for the details.
+
+- FastAPI, Starlette, Uvicorn, bleach, tinycss2, BeautifulSoup, pytest, httpx2 —
+  MIT/BSD/Apache-2.0; see each package for its license text.
+
+- nh3 — MIT. Rust HTML sanitizer used for message bodies. See
+  `licenses/nh3-MIT.txt`.
+
+- lxml — BSD-3-Clause. HTML/XML parser used for message bodies and Office
+  previews. See `licenses/lxml-BSD.txt` and `licenses/lxml-THIRD-PARTY.txt`.
+
+- React, React DOM, Vite, TypeScript — MIT/Apache-2.0.
+
+- pywebview — BSD-3-Clause. Native desktop window wrapper bundled in desktop
+  builds. See `licenses/pywebview-BSD.txt`.
+
+- PyInstaller — GPL-2.0-or-later with bootloader exception. Used to package the
+  desktop builds.
+
+Test data
+---------
+
+- `backend/tests/fixtures/libyal-outlook.pst` is a public sample from the
+  libyal test-data repository, licensed under Creative Commons Attribution 4.0
+  International. Copyright the libyal project and contributors.
+  Source: https://github.com/libyal/testdata/blob/main/pst/outlook.pst
+  It contains no personal mail. See `backend/tests/fixtures/README.md`.
+
+Trademarks
+----------
+
+Microsoft, Outlook, Exchange, and Windows are trademarks of Microsoft
+Corporation. This project is not affiliated with, endorsed by, or sponsored by
+Microsoft. "PST" and "OST" are used descriptively to name the file formats this
+tool reads.
+
+PDF rendering components
+------------------------
+- ReportLab Toolkit — BSD license; licenses/reportlab-LICENSE.txt.
+- Pillow — MIT-CMU license (with bundled codec notices); licenses/pillow-LICENSE.txt.
+- uharfbuzz — Apache-2.0 license; licenses/uharfbuzz-LICENSE.txt.
+- Noto font families — SIL Open Font License 1.1. Font files and licenses are
+  in backend/app/pst/fonts/ and are bundled with the desktop application.
+  The Chinese font is a static instance derived from Noto Sans SC at weight 400.

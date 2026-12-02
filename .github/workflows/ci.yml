@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Verify the public test fixture
+        run: |
+          echo "df01707f76d0e24ab913cf1ffeffa6eaf9c1d590e02102c7ed26bb3ac51d4e24  backend/tests/fixtures/libyal-outlook.pst" | shasum -a 256 -c -
+      - name: Install Python dependencies
+        run: pip install -r backend/requirements-dev.txt
+      - name: Lint
+        run: ruff check backend
+      - name: Typecheck
+        run: mypy backend/app
+      - name: Compile backend
+        run: python -m compileall -q backend/app
+      - name: Test backend
+        run: python -m pytest backend/tests -q --cov=backend/app --cov-report=term --cov-fail-under=75
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend --include=dev
+      - name: Lint
+        run: npm --prefix frontend run lint
+      - name: Typecheck
+        run: npm --prefix frontend run typecheck
+      - name: Test
+        run: npm --prefix frontend run test
+      - name: Build
+        run: npm --prefix frontend run build
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Audit Python dependencies
+        run: |
+          python -m pip install --quiet pip-audit
+          python -m pip_audit -r backend/requirements.txt
+          python -m pip_audit -r backend/requirements-dev.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Audit npm dependencies
+        run: |
+          npm ci --prefix frontend --include=dev
+          npm --prefix frontend audit --include=dev --audit-level=high

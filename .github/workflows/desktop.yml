@@ -1,0 +1,125 @@
+name: Desktop builds
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "backend/**"
+      - "desktop/**"
+      - "frontend/**"
+      - "scripts/smoke_desktop.py"
+      - ".github/workflows/desktop.yml"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            desktop/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: |
+          python -m pip install -r backend/requirements.txt -r desktop/requirements.txt
+          npm ci --prefix frontend --include=dev
+      - name: Build frontend
+        run: npm --prefix frontend run build
+      - name: Build app
+        run: python -m PyInstaller --clean --noconfirm desktop/pst_viewer.spec
+      - name: Smoke test PDF export and archive switching
+        run: python scripts/smoke_desktop.py "dist/PST Viewer.app/Contents/MacOS/PST Viewer"
+      - name: Check bundled notices
+        run: |
+          test -f "dist/PST Viewer.app/Contents/Resources/LICENSE"
+          test -f "dist/PST Viewer.app/Contents/Resources/NOTICE"
+          test -f "dist/PST Viewer.app/Contents/Resources/licenses/LGPL-3.0.txt"
+          test -f "dist/PST Viewer.app/Contents/Resources/licenses/reportlab-LICENSE.txt"
+          test -f "dist/PST Viewer.app/Contents/Resources/backend/app/pst/fonts/OFL.txt"
+      - name: Zip app
+        run: ditto -c -k --keepParent "dist/PST Viewer.app" "dist/PST-Viewer-macos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PST-Viewer-macos
+          path: dist/PST-Viewer-macos.zip
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            desktop/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install -r backend/requirements.txt -r desktop/requirements.txt
+          npm ci --prefix frontend --include=dev
+      - name: Build frontend
+        run: npm --prefix frontend run build
+      - name: Build app
+        run: python -m PyInstaller --clean --noconfirm desktop/pst_viewer.spec
+      - name: Smoke test PDF export and archive switching
+        run: python scripts/smoke_desktop.py "dist/PST Viewer/PST Viewer.exe"
+      - name: Check bundled notices
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist\PST Viewer\_internal\LICENSE")) { throw "LICENSE missing" }
+          if (-not (Test-Path "dist\PST Viewer\_internal\NOTICE")) { throw "NOTICE missing" }
+          if (-not (Test-Path "dist\PST Viewer\_internal\licenses\LGPL-3.0.txt")) { throw "license texts missing" }
+          if (-not (Test-Path "dist\PST Viewer\_internal\licenses\reportlab-LICENSE.txt")) { throw "PDF license missing" }
+          if (-not (Test-Path "dist\PST Viewer\_internal\backend\app\pst\fonts\OFL.txt")) { throw "font license missing" }
+      - name: Zip app
+        shell: pwsh
+        run: Compress-Archive -Path "dist/PST Viewer" -DestinationPath "dist/PST-Viewer-windows.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PST-Viewer-windows
+          path: dist/PST-Viewer-windows.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect archives
+        run: |
+          mkdir -p release
+          find artifacts -name '*.zip' -exec cp {} release/ \;
+          ls -l release
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "PST Viewer $GITHUB_REF_NAME" \
+            --notes "Preview builds for macOS and Windows. These artifacts are unsigned; see desktop/SIGNING.md before distributing them."

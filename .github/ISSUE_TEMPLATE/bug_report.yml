@@ -1,0 +1,50 @@
+name: Bug report
+description: Something is wrong with the viewer
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not attach a real PST/OST file, a screenshot of personal mail, or any
+        mailbox contents.** Describe the structure instead. Security issues belong
+        in the private advisory flow, not here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include the exact error text if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: archive
+    attributes:
+      label: Archive details
+      description: Size, Outlook version, PST or OST, ANSI/Unicode, encrypted or not. Never include contents.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: v0.1.0 or a commit SHA
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: macOS 15 / Windows 11 / Linux, Python version, browser
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: Strip file paths and mailbox contents.
+      render: shell

@@ -1,0 +1,33 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+frontend/dist/
+dist/
+build/
+*.tsbuildinfo
+
+# App data
+data/
+*.pst
+*.ost
+*.log
+!backend/tests/fixtures/*.pst
+HANDOFF.md
+.commandcode/
+.serena/
+
+# Local Remotion teaser. Source-available Remotion license; not part of this app.
+video/
+
+# OS
+.DS_Store
