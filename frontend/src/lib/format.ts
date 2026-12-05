@@ -103,6 +103,18 @@ export function displayName(value: string): string {
   return value.trim().replace(/^["']+|["']+$/g, "");
 }
 
+/** Split a "Name <email>" address into its parts, keeping both for display. */
+export function addressParts(value: string): { name: string; email: string } {
+  const match = value.match(/^(.*?)<([^>]+)>/);
+  if (match) {
+    const name = match[1].trim().replace(/^["']+|["']+$/g, "");
+    const email = match[2].trim();
+    return { name: name || email, email };
+  }
+  const cleaned = value.trim().replace(/^["']+|["']+$/g, "");
+  return { name: cleaned, email: cleaned.includes("@") ? cleaned : "" };
+}
+
 export function emailOf(value: string): string {
   const match = value.match(/<([^>]+)>/);
   return (match ? match[1] : value).trim();

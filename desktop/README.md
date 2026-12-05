@@ -105,8 +105,8 @@ WiX) is the next step for that.
 - Re-launching the app while another instance is running starts a second
   instance; single-instance locking is not implemented yet.
 - `tkinter` is excluded to keep the bundle small. The in-app "Choose a file"
-  button falls back to the native macOS/Windows dialog; typing a path always
-  works.
+  button opens pywebview's native dialog on the GUI main thread; the browser
+  build uses osascript/PowerShell/zenity instead. Typing a path always works.
 - Message sanitization uses nh3 and lxml; their licenses are included in
   `licenses/` alongside the libpff terms.
 - The bundled `pypff` wheel statically links libpff (LGPL-3.0-or-later). The

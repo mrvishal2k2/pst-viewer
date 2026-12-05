@@ -13,7 +13,7 @@ from typing import Any
 from ..paths import data_dir, protect_dir, protect_file
 from .model import AttachmentSummary, MessageRecord
 
-CACHE_VERSION = 6
+CACHE_VERSION = 7
 
 
 def _cache_file(path: Path) -> Path:

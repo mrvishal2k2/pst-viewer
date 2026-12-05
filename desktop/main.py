@@ -51,6 +51,33 @@ def _start_server(port: int):
     return server, thread
 
 
+def _install_file_picker() -> None:
+    """Route the web UI's "Browse…" button to the native window's file dialog.
+
+    The HTTP server answers on a worker thread, and macOS aborts the process if a
+    GUI window is created there. pywebview marshals these dialogs to the main
+    thread and blocks until the selection is made.
+    """
+    import webview
+
+    from backend.app.api.routes import set_file_picker
+
+    def picker() -> str:
+        window = webview.windows[0] if webview.windows else None
+        if window is None:
+            return ""
+        selected = window.create_file_dialog(
+            webview.OPEN_DIALOG,
+            allow_multiple=False,
+            file_types=("Outlook data file (*.pst;*.ost)", "All files (*.*)"),
+        )
+        if not selected:
+            return ""
+        return selected[0] if isinstance(selected, (list, tuple)) else str(selected)
+
+    set_file_picker(picker)
+
+
 def _arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="PST Viewer desktop")
     parser.add_argument("archive", nargs="?", help="PST/OST file to open")
@@ -95,6 +122,7 @@ def main() -> int:
                 text_select=True,
                 zoomable=True,
             )
+            _install_file_picker()
             webview.start()
     except Exception as error:
         try:

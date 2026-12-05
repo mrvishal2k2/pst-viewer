@@ -8,8 +8,41 @@ export interface CalendarEvent {
   end: Date | null;
 }
 
+/** Scheduling messages are not events; Outlook keeps them in the Inbox/Sent Items. */
+export function isCalendarItem(item: MessageSummary): boolean {
+  return item.kind === "appointment";
+}
+
+/** An event counts as past only once its whole day is over, so today stays intact. */
+export function isPastEvent(event: CalendarEvent, now: Date): boolean {
+  const end = event.end ?? event.start;
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return end.getTime() < startOfToday;
+}
+
 function startOfDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+/**
+ * The local calendar days an event covers.
+ *
+ * A multi-day appointment belongs to every day it spans, not just its start.
+ * Outlook stores an all-day end as the next midnight, so step back an instant
+ * or a one-day holiday would also paint the following day.
+ */
+export function eventDays(event: CalendarEvent): Date[] {
+  const first = startOfDay(event.start);
+  const last = event.end ? startOfDay(new Date(event.end.getTime() - 1)) : first;
+  const days: Date[] = [];
+  for (
+    let day = first;
+    day.getTime() <= last.getTime();
+    day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
+  ) {
+    days.push(day);
+  }
+  return days;
 }
 
 function addDays(date: Date, amount: number): Date {

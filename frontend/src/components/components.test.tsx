@@ -118,7 +118,7 @@ describe("ExportDialog", () => {
 });
 
 describe("Sidebar", () => {
-  it("counts meetings in the Calendar total", () => {
+  it("counts only appointments in the Calendar total", () => {
     render(
       <Sidebar
         overview={overview()}
@@ -131,7 +131,8 @@ describe("Sidebar", () => {
         onOpenFile={vi.fn()}
       />,
     );
-    expect(screen.getByText("Calendar").closest("button")).toHaveTextContent("481");
+    // Meeting requests are mail, so they must not inflate the calendar count.
+    expect(screen.getByText("Calendar").closest("button")).toHaveTextContent("346");
   });
 });
 

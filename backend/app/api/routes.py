@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import platform
+import shutil
 import subprocess
 import tempfile
 import zipfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, BinaryIO, cast
@@ -236,21 +238,47 @@ def _pick_native_dialog() -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+# The desktop shell installs a picker that runs on the GUI main thread. Tk cannot
+# be created from a request thread on macOS: it instantiates an NSWindow and
+# aborts the process rather than raising, so it is never tried there.
+_desktop_picker: Callable[[], str] | None = None
+
+
+def set_file_picker(picker: Callable[[], str]) -> None:
+    global _desktop_picker
+    _desktop_picker = picker
+
+
+def _available_picker() -> Callable[[], str] | None:
+    if _desktop_picker is not None:
+        return _desktop_picker
+    if platform.system() == "Darwin" and shutil.which("osascript"):
+        return _pick_native_dialog
+    if platform.system() == "Windows" and shutil.which("powershell"):
+        return _pick_native_dialog
+    if platform.system() == "Linux":
+        if shutil.which("zenity") or shutil.which("kdialog"):
+            return _pick_native_dialog
+        return _pick_tkinter
+    return None
+
+
 @router.post("/pick")
 def pick_file() -> dict:
-    try:
-        selected = _pick_tkinter()
-    except Exception:  # no Tk, or no display
-        try:
-            selected = _pick_native_dialog()
-        except Exception:
-            selected = ""
-    if not selected:
+    picker = _available_picker()
+    if picker is None:
         raise HTTPException(
             status_code=501,
             detail="No native picker is available here. Type the file path instead.",
         )
-    return {"path": selected}
+    try:
+        selected = picker()
+    except Exception as error:  # a missing dialog tool should not fail the request
+        raise HTTPException(
+            status_code=501,
+            detail=f"The file picker could not open. Type the file path instead. ({error})",
+        ) from error
+    return {"path": selected or ""}
 
 
 @router.post("/close", status_code=204)

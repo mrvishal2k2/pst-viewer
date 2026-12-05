@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MessageSummary } from "../types";
 import { formatDay, formatTime, plural } from "../lib/format";
-import { expandEvents, type CalendarEvent } from "../lib/recurrence";
+import {
+  eventDays,
+  expandEvents,
+  isCalendarItem,
+  isPastEvent,
+  type CalendarEvent,
+} from "../lib/recurrence";
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, PinIcon } from "./Icons";
 
 interface Props {
@@ -35,7 +41,13 @@ export function Calendar({ items, selectedId, loading, onSelect }: Props) {
   const today = useMemo(() => new Date(), []);
   const [cursor, setCursor] = useState(() => startOfMonth(today));
   const [selectedDay, setSelectedDay] = useState(() => localDayKey(today));
+  const [showPast, setShowPast] = useState(false);
+  const pastTouched = useRef(false);
   const initialised = useRef(false);
+
+  // Appointments live in the Calendar folder; meeting requests and responses are
+  // messages about an event, so they would otherwise duplicate it in the grid.
+  const appointments = useMemo(() => items.filter(isCalendarItem), [items]);
 
   const cells = useMemo(() => {
     const first = startOfMonth(cursor);
@@ -46,18 +58,55 @@ export function Calendar({ items, selectedId, loading, onSelect }: Props) {
     });
   }, [cursor]);
 
+  const expanded = useMemo(
+    () => expandEvents(appointments, cells[0].date, cells[cells.length - 1].date),
+    [appointments, cells],
+  );
+
   const events = useMemo(
-    () => expandEvents(items, cells[0].date, cells[cells.length - 1].date),
-    [items, cells],
+    () => (showPast ? expanded : expanded.filter((event) => !isPastEvent(event, today))),
+    [expanded, showPast, today],
+  );
+
+  // A month (or a whole archive) with nothing upcoming would otherwise open on an
+  // empty grid, so past events stay visible until the user takes over the toggle.
+  const monthStart = cursor.getTime();
+  const monthEnd = addMonths(cursor, 1).getTime();
+  const monthHasUpcoming = expanded.some(
+    (event) =>
+      event.start.getTime() >= monthStart &&
+      event.start.getTime() < monthEnd &&
+      !isPastEvent(event, today),
+  );
+  useEffect(() => {
+    if (pastTouched.current || !expanded.length) return;
+    setShowPast(!monthHasUpcoming);
+  }, [expanded.length, monthHasUpcoming]);
+
+  const pastCount = useMemo(
+    () =>
+      expanded.filter(
+        (event) =>
+          isPastEvent(event, today) &&
+          event.start.getMonth() === cursor.getMonth() &&
+          event.start.getFullYear() === cursor.getFullYear(),
+      ).length,
+    [expanded, today, cursor],
   );
 
   const byDay = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
+    const rangeStart = cells[0].key;
+    const rangeEnd = cells[cells.length - 1].key;
     for (const event of events) {
-      const key = localDayKey(event.start);
-      const bucket = map.get(key) ?? [];
-      bucket.push(event);
-      map.set(key, bucket);
+      for (const day of eventDays(event)) {
+        const key = localDayKey(day);
+        // Every covered day outside the visible grid is irrelevant.
+        if (key < rangeStart || key > rangeEnd) continue;
+        const bucket = map.get(key) ?? [];
+        bucket.push(event);
+        map.set(key, bucket);
+      }
     }
     for (const bucket of map.values()) {
       bucket.sort((left, right) => {
@@ -66,7 +115,25 @@ export function Calendar({ items, selectedId, loading, onSelect }: Props) {
       });
     }
     return map;
-  }, [events]);
+  }, [events, cells]);
+
+  // Changing month, Today, or opening a selected event moves the grid, so the day
+  // panel must follow it instead of staying on a date that is no longer visible.
+  useEffect(() => {
+    const inMonth = cells.filter((cell) => cell.inMonth);
+    const inMonthKeys = new Set(inMonth.map((cell) => cell.key));
+    // A neighbouring month's overflow cell is visible but not part of this month.
+    if (inMonthKeys.has(selectedDay)) return;
+    const todayKey = localDayKey(today);
+    if (inMonthKeys.has(todayKey)) {
+      setSelectedDay(todayKey);
+      return;
+    }
+    // Prefer a day that actually has something on it, then the month's first day.
+    const withEvents = inMonth.find((cell) => byDay.has(cell.key));
+    const fallback = withEvents ?? inMonth[0];
+    if (fallback) setSelectedDay(fallback.key);
+  }, [cells, selectedDay, today, byDay]);
 
   const selectedEvent = useMemo(
     () =>
@@ -86,7 +153,7 @@ export function Calendar({ items, selectedId, loading, onSelect }: Props) {
   }, [selectedStart]);
 
   useEffect(() => {
-    if (initialised.current || !items.length) return;
+    if (initialised.current || !events.length) return;
     initialised.current = true;
     const todayKey = localDayKey(today);
     if (byDay.has(todayKey)) {
@@ -103,16 +170,15 @@ export function Calendar({ items, selectedId, loading, onSelect }: Props) {
       setSelectedDay(localDayKey(chosen.start));
       return;
     }
-    if (!events.length) return;
     const latest = events.reduce((best, event) => (event.start > best.start ? event : best));
     setCursor(startOfMonth(latest.start));
     setSelectedDay(localDayKey(latest.start));
-  }, [items, byDay, events, today]);
+  }, [events, byDay, today]);
 
   const monthCount = events.filter(
     (event) => event.start.getMonth() === cursor.getMonth() && event.start.getFullYear() === cursor.getFullYear(),
   ).length;
-  const undated = items.filter((item) => !item.start_at && !item.sent_at).length;
+  const undated = appointments.filter((item) => !item.start_at && !item.sent_at).length;
   const dayEvents = byDay.get(selectedDay) ?? [];
   const todayKey = localDayKey(today);
 
@@ -143,6 +209,22 @@ export function Calendar({ items, selectedId, loading, onSelect }: Props) {
           </span>
         </div>
         <div className="calendar-nav">
+          <button
+            type="button"
+            className={`chip${showPast ? " active" : ""}`}
+            aria-pressed={showPast}
+            onClick={() => {
+              pastTouched.current = true;
+              setShowPast((value) => !value);
+            }}
+            title={
+              showPast
+                ? "Hide appointments that have already finished"
+                : `Show ${plural(pastCount, "finished appointment")} in this month`
+            }
+          >
+            Past
+          </button>
           <button
             type="button"
             className="icon-button small"

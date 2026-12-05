@@ -15,8 +15,15 @@ from backend.app.pst.props import (
     float_of,
     looks_like_email,
     named_property_ids,
+    properties,
 )
-from backend.app.pst.reader import _header_addresses, _query_parts, _split_display_list
+from backend.app.pst.reader import (
+    _address_label,
+    _header_addresses,
+    _query_parts,
+    _recipient_addresses,
+    _split_display_list,
+)
 from backend.app.pst.recurrence import parse_recurrence
 from backend.app.pst.thread import assign_thread_keys, conversation_key, normalize_subject
 
@@ -76,6 +83,57 @@ def test_header_addresses_keeps_quoted_names_intact() -> None:
         '"Bhise, Vikram" <vikram@example.com>',
         "DL Team <team@example.com>",
     ]
+
+
+def test_address_label_keeps_name_and_address() -> None:
+    assert _address_label("R, Vishal", "vishal@example.com") == '"R, Vishal" <vishal@example.com>'
+    assert _address_label("vishal@example.com", "vishal@example.com") == "vishal@example.com"
+    assert _address_label("", "vishal@example.com") == "vishal@example.com"
+
+
+class _FakeRecipient:
+    def __init__(self, name: str, email: str, kind: int) -> None:
+        self.number_of_entries = 3
+        self._entries = [
+            SimpleNamespace(entry_type=0x3001 << 16, data_as_string=name, data=None),
+            SimpleNamespace(entry_type=0x39FE << 16, data_as_string=email, data=None),
+            SimpleNamespace(entry_type=0x0C15 << 16, data_as_string=None, data_as_integer=kind),
+        ]
+
+    def get_entry(self, index: int):
+        return self._entries[index]
+
+
+def _fake_message(recipients: list[_FakeRecipient]):
+    table = SimpleNamespace(
+        number_of_recipients=len(recipients),
+        get_recipient=lambda index: recipients[index],
+    )
+    return SimpleNamespace(recipients=table)
+
+
+def test_recipient_addresses_split_to_and_cc() -> None:
+    message = _fake_message(
+        [
+            _FakeRecipient("Alice", "alice@example.com", 1),
+            _FakeRecipient("Bob", "bob@example.com", 2),
+            _FakeRecipient("Secret", "secret@example.com", 3),
+        ]
+    )
+    to, cc = _recipient_addresses(message)
+    assert to == ['"Alice" <alice@example.com>']
+    assert cc == ['"Bob" <bob@example.com>'], "Bcc recipients must not leak into To or Cc"
+
+
+def test_recipient_addresses_tolerate_missing_table() -> None:
+    assert _recipient_addresses(SimpleNamespace()) == ([], [])
+
+
+def test_recipient_properties_read_bare_entries() -> None:
+    """Recipients expose entries, not record sets; properties() must still work."""
+    entry = SimpleNamespace(entry_type=0x39FE << 16, data_as_string="a@example.com", data=None)
+    recipient = SimpleNamespace(number_of_entries=1, get_entry=lambda index: entry)
+    assert properties(recipient) == {0x39FE: {"data_as_string": "a@example.com"}}
 
 
 def test_display_list_splits_on_semicolons_only() -> None:

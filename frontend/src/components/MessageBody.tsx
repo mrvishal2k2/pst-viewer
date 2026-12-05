@@ -3,6 +3,7 @@ import type { MessageDetail } from "../types";
 import { useArchiveApi } from "../api";
 import { displayName, emailOf } from "../lib/format";
 import { PdfDownload } from "./PdfDownload";
+import { AddressList } from "./Address";
 import { Avatar } from "./Avatar";
 import { Attachments } from "./Attachments";
 import { DownloadIcon, EyeIcon, MoreIcon, PaperclipIcon } from "./Icons";
@@ -74,8 +75,8 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
           <div className="message-head-main">
             <div className="message-head-line">
               <strong>{displayName(message.sender_name || message.sender_email)}</strong>
-              {message.sender_email ? (
-                <span className="message-email">&lt;{emailOf(message.sender_email)}&gt;</span>
+              {message.sender_email && emailOf(message.sender_email) !== displayName(message.sender_name || message.sender_email) ? (
+                <span className="message-email">{emailOf(message.sender_email)}</span>
               ) : null}
               <span className="message-date">
                 {message.sent_at
@@ -100,13 +101,18 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
               </a>
             </div>
             <div className={`message-recipients${showAllRecipients ? " expanded" : ""}`}>
-              <span className="recipient-text" title={message.to.map(displayName).join(", ")}>
+              <span className="recipient-text" title={message.to.join(", ")}>
                 to{" "}
-                {shownRecipients.length
-                  ? shownRecipients.map(displayName).join(", ")
-                  : "undisclosed recipients"}
+                {shownRecipients.length ? (
+                  <AddressList values={shownRecipients} />
+                ) : (
+                  "undisclosed recipients"
+                )}
                 {message.cc.length ? (
-                  <span className="cc"> · cc {message.cc.map(displayName).join(", ")}</span>
+                  <span className="cc">
+                    {" · cc "}
+                    <AddressList values={message.cc} />
+                  </span>
                 ) : null}
               </span>
               {hiddenRecipients > 0 ? (

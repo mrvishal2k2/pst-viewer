@@ -144,6 +144,48 @@ def _split_display_list(value: str) -> list[str]:
     return _split_address_list(value, ";")
 
 
+def _address_label(name: str, email: str) -> str:
+    """Join a display name and address the way readers expect to see them."""
+    name = _clean_text(name)
+    email = _clean_text(email)
+    if name and email and name.casefold() != email.casefold():
+        return f'"{name}" <{email}>'
+    return email or name
+
+
+def _recipient_addresses(message: Any) -> tuple[list[str], list[str]]:
+    """Read the recipient table, splitting To and Cc.
+
+    Outlook keeps these as separate entries from the transport headers, and they
+    are the only place a real SMTP address survives when the headers are absent
+    or hold Exchange display names only.
+    """
+    to: list[str] = []
+    cc: list[str] = []
+    try:
+        recipients = message.recipients
+        count = int(attribute(recipients, "number_of_recipients", 0) or 0)
+    except Exception:
+        return to, cc
+    for index in range(count):
+        try:
+            entry_props = properties(recipients.get_recipient(index))
+        except Exception:
+            continue
+        # 0x0C15 is the recipient type: 1=To, 2=Cc, 3=Bcc.
+        recipient_type = prop_int(entry_props, 0x0C15)
+        if recipient_type == 3:
+            continue
+        address = strip_brackets(prop_text(entry_props, 0x39FE, 0x3003))
+        label = _address_label(prop_text(entry_props, 0x3001), address)
+        if not label:
+            continue
+        target = cc if recipient_type == 2 else to
+        if label not in target:
+            target.append(label)
+    return to, cc
+
+
 def _query_parts(query: str) -> tuple[list[str], list[str]]:
     """Split a query into bare terms and quoted phrases, all lower-cased."""
     phrases = [match.strip().casefold() for match in re.findall(r'"([^"]+)"', query) if match.strip()]
@@ -572,6 +614,12 @@ class PstArchive:
 
         to = _header_addresses(headers, "To") or _split_display_list(prop_text(props, 0x0E04))
         cc = _header_addresses(headers, "Cc") or _split_display_list(prop_text(props, 0x0E03))
+        if not any("<" in item for item in to) or not any("<" in item for item in cc):
+            table_to, table_cc = _recipient_addresses(message)
+            if not any("<" in item for item in to):
+                to = table_to or to
+            if not any("<" in item for item in cc):
+                cc = table_cc or cc
 
         received = as_datetime(attribute(message, "delivery_time"))
         if received is None:

@@ -25,7 +25,9 @@ const LIST_PAGE = 500;
 const CALENDAR_LIMIT = 2000;
 
 const ITEM_VIEWS: Record<string, { kind: string; title: string }> = {
-  calendar: { kind: "appointment,meeting", title: "Calendar" },
+  // Meeting requests and responses are messages about an event, not events, so
+  // the calendar asks for appointments only and does not duplicate the grid.
+  calendar: { kind: "appointment", title: "Calendar" },
   contacts: { kind: "contact", title: "Contacts" },
   tasks: { kind: "task", title: "Tasks" },
   notes: { kind: "note", title: "Notes" },

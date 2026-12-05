@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessageSummary } from "../types";
-import { expandEvents } from "./recurrence";
+import { eventDays, expandEvents, isCalendarItem, isPastEvent } from "./recurrence";
 
 function localIso(year: number, month: number, day: number, hour = 9): string {
   return new Date(year, month - 1, day, hour, 0, 0).toISOString();
@@ -204,5 +204,94 @@ describe("expandEvents", () => {
       "2026-01-08",
       "2026-01-09",
     ]);
+  });
+});
+
+describe("calendar filtering", () => {
+  it("treats only appointments as calendar entries", () => {
+    expect(isCalendarItem(summary({ kind: "appointment" }))).toBe(true);
+    expect(isCalendarItem(summary({ kind: "meeting" }))).toBe(false);
+    expect(isCalendarItem(summary({ kind: "mail" }))).toBe(false);
+  });
+
+  it("treats an event as past only once its day has ended", () => {
+    const now = new Date(2026, 0, 10, 12, 0, 0);
+
+    // Earlier today: the calendar keeps today intact.
+    const [earlierToday] = expandEvents(
+      [summary({ start_at: localIso(2026, 1, 10, 9), end_at: localIso(2026, 1, 10, 10) })],
+      new Date(2026, 0, 1),
+      new Date(2026, 0, 31),
+    );
+    expect(isPastEvent(earlierToday, now)).toBe(false);
+
+    const [yesterday] = expandEvents(
+      [summary({ start_at: localIso(2026, 1, 9, 9), end_at: localIso(2026, 1, 9, 10) })],
+      new Date(2026, 0, 1),
+      new Date(2026, 0, 31),
+    );
+    expect(isPastEvent(yesterday, now)).toBe(true);
+
+    const [later] = expandEvents(
+      [summary({ start_at: localIso(2026, 1, 12, 14), end_at: localIso(2026, 1, 12, 15) })],
+      new Date(2026, 0, 1),
+      new Date(2026, 0, 31),
+    );
+    expect(isPastEvent(later, now)).toBe(false);
+  });
+
+  it("uses the start time when an event has no end", () => {
+    const now = new Date(2026, 0, 10, 12, 0, 0);
+    const [event] = expandEvents(
+      [summary({ start_at: localIso(2026, 1, 8, 9), end_at: null })],
+      new Date(2026, 0, 1),
+      new Date(2026, 0, 31),
+    );
+    expect(isPastEvent(event, now)).toBe(true);
+  });
+});
+
+describe("eventDays", () => {
+  it("keeps a single-day event on one day", () => {
+    const [event] = expandEvents(
+      [summary({ start_at: localIso(2026, 1, 10, 9), end_at: localIso(2026, 1, 10, 10) })],
+      new Date(2026, 0, 1),
+      new Date(2026, 0, 31),
+    );
+    expect(dayKeys(eventDays(event))).toEqual(["2026-01-10"]);
+  });
+
+  it("covers every day of a multi-day event", () => {
+    const [event] = expandEvents(
+      [summary({ start_at: localIso(2026, 1, 12, 13), end_at: localIso(2026, 1, 15, 17) })],
+      new Date(2026, 0, 1),
+      new Date(2026, 0, 31),
+    );
+    expect(dayKeys(eventDays(event))).toEqual([
+      "2026-01-12",
+      "2026-01-13",
+      "2026-01-14",
+      "2026-01-15",
+    ]);
+  });
+
+  it("does not spill an all-day event onto the following day", () => {
+    // Outlook ends an all-day appointment at the next midnight.
+    const allDay = summary({
+      is_all_day: true,
+      start_at: localIso(2026, 1, 10, 0),
+      end_at: localIso(2026, 1, 11, 0),
+    });
+    const [event] = expandEvents([allDay], new Date(2026, 0, 1), new Date(2026, 0, 31));
+    expect(dayKeys(eventDays(event))).toEqual(["2026-01-10"]);
+  });
+
+  it("falls back to the start day when there is no end", () => {
+    const [event] = expandEvents(
+      [summary({ start_at: localIso(2026, 1, 10, 9), end_at: null })],
+      new Date(2026, 0, 1),
+      new Date(2026, 0, 31),
+    );
+    expect(dayKeys(eventDays(event))).toEqual(["2026-01-10"]);
   });
 });

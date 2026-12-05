@@ -54,7 +54,8 @@ export function Sidebar({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const counts = overview?.status.counts ?? {};
   const mailCount = (counts.mail ?? 0) + (counts.meeting ?? 0);
-  const calendarCount = (counts.appointment ?? 0) + (counts.meeting ?? 0);
+  // Meeting requests are mail, not calendar entries, so the count matches the grid.
+  const calendarCount = counts.appointment ?? 0;
 
   function toggle(id: string) {
     setCollapsed((current) => ({ ...current, [id]: !current[id] }));

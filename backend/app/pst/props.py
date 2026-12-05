@@ -61,8 +61,25 @@ def _property_id(entry: Any) -> int | None:
     return value >> 16 if value > 0xFFFF else value
 
 
-def properties(item: Any) -> dict[int, dict[str, Any]]:
-    """Map property id -> available typed values for one pypff item."""
+def _values_of(entry: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for field in (
+        "data_as_string",
+        "data_as_integer",
+        "data_as_boolean",
+        "data_as_floating_point",
+        "data",
+    ):
+        try:
+            value = getattr(entry, field)
+        except Exception:
+            continue
+        if value is not None:
+            values[field] = value
+    return values
+
+
+def _record_set_properties(item: Any) -> dict[int, dict[str, Any]]:
     collected: dict[int, dict[str, Any]] = {}
     try:
         record_set_count = int(attribute(item, "number_of_record_sets", 0) or 0)
@@ -82,22 +99,37 @@ def properties(item: Any) -> dict[int, dict[str, Any]]:
             property_id = _property_id(entry)
             if property_id is None:
                 continue
-            values: dict[str, Any] = {}
-            for field in (
-                "data_as_string",
-                "data_as_integer",
-                "data_as_boolean",
-                "data_as_floating_point",
-                "data",
-            ):
-                try:
-                    value = getattr(entry, field)
-                except Exception:
-                    continue
-                if value is not None:
-                    values[field] = value
+            values = _values_of(entry)
             if values:
                 collected[property_id] = values
+    return collected
+
+
+def properties(item: Any) -> dict[int, dict[str, Any]]:
+    """Map property id -> available typed values for one pypff item.
+
+    Messages and attachments expose record sets, but recipients do not: Outlook
+    stores recipient properties as bare entries. Reading entries directly keeps
+    the same property ids available for every item type.
+    """
+    collected = _record_set_properties(item)
+    if collected:
+        return collected
+    try:
+        entry_count = int(attribute(item, "number_of_entries", 0) or 0)
+    except (TypeError, ValueError):
+        return collected
+    for entry_index in range(entry_count):
+        try:
+            entry = item.get_entry(entry_index)
+        except Exception:
+            continue
+        property_id = _property_id(entry)
+        if property_id is None:
+            continue
+        values = _values_of(entry)
+        if values:
+            collected[property_id] = values
     return collected
 
 
