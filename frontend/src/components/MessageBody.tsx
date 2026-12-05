@@ -3,7 +3,7 @@ import type { MessageDetail } from "../types";
 import { useArchiveApi } from "../api";
 import { displayName, emailOf } from "../lib/format";
 import { PdfDownload } from "./PdfDownload";
-import { AddressList } from "./Address";
+import { AddressDetails } from "./Address";
 import { Avatar } from "./Avatar";
 import { Attachments } from "./Attachments";
 import { DownloadIcon, EyeIcon, MoreIcon, PaperclipIcon } from "./Icons";
@@ -19,7 +19,6 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
   const api = useArchiveApi();
   const [showQuoted, setShowQuoted] = useState(false);
   const [showImages, setShowImages] = useState(false);
-  const [showAllRecipients, setShowAllRecipients] = useState(false);
   const articleRef = useRef<HTMLElement>(null);
 
   const blockedImages = useMemo(
@@ -54,9 +53,6 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
 
   const attachments = message.attachments.filter((item) => !item.inline);
   const hasQuoted = Boolean(message.quoted_html || message.quoted_text);
-
-  const hiddenRecipients = Math.max(message.to.length - 1, 0);
-  const shownRecipients = showAllRecipients ? message.to : message.to.slice(0, 1);
 
   if (!expanded && onToggle) {
     return (
@@ -100,30 +96,18 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
                 <DownloadIcon size={14} />
               </a>
             </div>
-            <div className={`message-recipients${showAllRecipients ? " expanded" : ""}`}>
-              <span className="recipient-text" title={message.to.join(", ")}>
-                to{" "}
-                {shownRecipients.length ? (
-                  <AddressList values={shownRecipients} />
-                ) : (
-                  "undisclosed recipients"
-                )}
-                {message.cc.length ? (
-                  <span className="cc">
-                    {" · cc "}
-                    <AddressList values={message.cc} />
-                  </span>
-                ) : null}
-              </span>
-              {hiddenRecipients > 0 ? (
-                <button
-                  type="button"
-                  className="recipient-toggle"
-                  aria-expanded={showAllRecipients}
-                  onClick={() => setShowAllRecipients((value) => !value)}
-                >
-                  {showAllRecipients ? "less" : `+${hiddenRecipients} more`}
-                </button>
+            <div className="message-recipients">
+              <AddressDetails
+                values={message.to}
+                label={<span className="recipient-label">to</span>}
+                collapsedLimit={3}
+              />
+              {message.cc.length ? (
+                <AddressDetails
+                  values={message.cc}
+                  label={<span className="recipient-label cc">cc</span>}
+                  collapsedLimit={2}
+                />
               ) : null}
             </div>
           </div>

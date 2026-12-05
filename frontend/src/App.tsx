@@ -24,6 +24,14 @@ type ItemViewKind = "appointment" | "contact" | "task" | "note";
 const LIST_PAGE = 500;
 const CALENDAR_LIMIT = 2000;
 
+/** Keep the list pane usable but never let it crowd out the reader. */
+const LIST_MIN = 26;
+const LIST_MAX = 65;
+
+function clampWidth(percent: number): number {
+  return Math.min(LIST_MAX, Math.max(LIST_MIN, Math.round(percent)));
+}
+
 const ITEM_VIEWS: Record<string, { kind: string; title: string }> = {
   // Meeting requests and responses are messages about an event, not events, so
   // the calendar asks for appointments only and does not duplicate the grid.
@@ -133,8 +141,19 @@ function Workspace({onOpenFile, archiveControls, archiveBusy}: {onOpenFile: () =
     if (requested === "light" || requested === "dark") return requested;
     return (localStorage.getItem("pst-theme") as "light" | "dark") || "light";
   });
+  // A ?theme= link is a one-visit preview: rendering it must not rewrite the
+  // saved preference, or opening a shared URL silently changes the user's theme.
+  const themeFromUrl = useRef(
+    ["light", "dark"].includes(new URLSearchParams(window.location.search).get("theme") ?? ""),
+  );
   const [refreshToken, setRefreshToken] = useState(0);
-  const [listWidth, setListWidth] = useState(() => Number(localStorage.getItem("pst-list-width")) || 42);
+  const [listWidth, setListWidth] = useState(() => clampWidth(Number(localStorage.getItem("pst-list-width")) || 42));
+
+  function applyListWidth(next: number) {
+    const clamped = clampWidth(next);
+    setListWidth(clamped);
+    localStorage.setItem("pst-list-width", String(clamped));
+  }
   const searchInput = useRef<HTMLInputElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const listToken = useRef(0);
@@ -168,7 +187,7 @@ function Workspace({onOpenFile, archiveControls, archiveBusy}: {onOpenFile: () =
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("pst-theme", theme);
+    if (!themeFromUrl.current) localStorage.setItem("pst-theme", theme);
   }, [theme]);
 
   useEffect(() => {
@@ -449,16 +468,16 @@ function Workspace({onOpenFile, archiveControls, archiveBusy}: {onOpenFile: () =
     if (!bounds) return;
     const onMove = (moveEvent: PointerEvent) => {
       const percent = ((moveEvent.clientX - bounds.left) / bounds.width) * 100;
-      const clamped = Math.min(65, Math.max(26, percent));
-      setListWidth(clamped);
-      localStorage.setItem("pst-list-width", String(clamped));
+      applyListWidth(percent);
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   }
 
   const headerTitle = itemView
@@ -525,7 +544,12 @@ function Workspace({onOpenFile, archiveControls, archiveBusy}: {onOpenFile: () =
           setNavOpen(false);
         }}
         onToggleEmpty={() => setHideEmpty((value) => !value)}
-        onToggleTheme={() => setTheme((value) => (value === "dark" ? "light" : "dark"))}
+        onToggleTheme={() => {
+          // An explicit choice always wins and is remembered, even after a
+          // ?theme= preview.
+          themeFromUrl.current = false;
+          setTheme((value) => (value === "dark" ? "light" : "dark"));
+        }}
         onOpenFile={() => {
           onOpenFile();
           setNavOpen(false);
@@ -725,7 +749,38 @@ function Workspace({onOpenFile, archiveControls, archiveBusy}: {onOpenFile: () =
             )}
           </section>
 
-          <div className="splitter" onPointerDown={startResize} role="separator" aria-orientation="vertical" />
+          <div
+            className="splitter"
+            onPointerDown={startResize}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize list and reader"
+            aria-valuenow={listWidth}
+            aria-valuemin={LIST_MIN}
+            aria-valuemax={LIST_MAX}
+            tabIndex={0}
+            onKeyDown={(event) => {
+              // Arrow keys nudge, Home/End jump to the limits. Stop the event so
+              // the window-level j/k handler does not also move the selection.
+              if (event.key === "ArrowLeft") {
+                event.preventDefault();
+                event.stopPropagation();
+                applyListWidth(listWidth - 2);
+              } else if (event.key === "ArrowRight") {
+                event.preventDefault();
+                event.stopPropagation();
+                applyListWidth(listWidth + 2);
+              } else if (event.key === "Home") {
+                event.preventDefault();
+                event.stopPropagation();
+                applyListWidth(LIST_MIN);
+              } else if (event.key === "End") {
+                event.preventDefault();
+                event.stopPropagation();
+                applyListWidth(LIST_MAX);
+              }
+            }}
+          />
 
           <Reader
             pdfUrl={selection?.type === "thread" ? api.threadPdfUrl(selection.key) : selection ? api.messagePdfUrl(selection.id) : undefined}

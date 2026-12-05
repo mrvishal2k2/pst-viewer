@@ -5,12 +5,16 @@
   --sidebar: #e9eef6;
   --text: #1c2430;
   --text-soft: #3f4a5a;
-  --muted: #6b778a;
+  /* 4.79:1 or better against every surface it sits on, including sidebar badges. */
+  --muted: #556072;
   --border: #dde5ef;
   --border-soft: #edf1f7;
   --accent: #2563eb;
   --accent-soft: #e6eefc;
   --accent-text: #1d4ed8;
+  /* Readable on --accent fills; #fff is only 5.17:1 on the light accent. */
+  --on-accent: #ffffff;
+  --star: #b45309;
   --danger: #b42318;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.05);
   --radius: 10px;
@@ -30,6 +34,9 @@
   --accent: #5b93f5;
   --accent-soft: #1b2a42;
   --accent-text: #8fb6ff;
+  /* White on the dark accent is only 3.03:1; the page background reads at 6.25:1. */
+  --on-accent: #0d1117;
+  --star: #fbbf24;
   --danger: #f2726a;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.35);
   color-scheme: dark;
@@ -133,7 +140,7 @@ p {
   height: 36px;
   border-radius: 10px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -207,6 +214,18 @@ p {
   background: rgba(255, 255, 255, 0.07);
 }
 
+/* Inside the active row the badge sits on --accent-soft, where the plain muted
+   token drops to 4.12:1 in dark mode. */
+.nav-row.active em {
+  color: var(--accent-text);
+  background: rgba(37, 99, 235, 0.12);
+}
+
+:root[data-theme="dark"] .nav-row.active em {
+  color: #aebccc;
+  background: rgba(255, 255, 255, 0.1);
+}
+
 .nav-row.subtle {
   color: var(--muted);
 }
@@ -227,7 +246,7 @@ p {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 10.5px;
+  font-size: 11.5px;
   letter-spacing: 0;
   text-transform: none;
   font-weight: 500;
@@ -422,6 +441,14 @@ p {
   font-size: 13.5px;
 }
 
+/* The browser default placeholder (#757575) is 4.37:1 on light and 3.52:1 on
+   dark, so it needs the muted token explicitly. */
+.search-wrap input::placeholder,
+.field input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 .filter-row {
   display: flex;
   align-items: center;
@@ -525,7 +552,7 @@ p {
 .button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .button.primary:hover {
@@ -555,6 +582,23 @@ p {
   cursor: col-resize;
   background: var(--border);
   position: relative;
+  touch-action: none;
+}
+
+/* The visible divider stays 6px, but the grab area reaches 14px so a pointer or
+   touch can actually land on it. */
+.splitter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  right: -4px;
+}
+
+.splitter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .mobile-nav {
@@ -600,12 +644,12 @@ p {
 }
 
 .list-head h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
 }
 
 .list-head span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -697,7 +741,7 @@ p {
 
 .count-badge {
   flex: 0 0 auto;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--muted);
   background: rgba(0, 0, 0, 0.06);
@@ -709,8 +753,14 @@ p {
   background: rgba(255, 255, 255, 0.1);
 }
 
+/* On a selected row the badge sits on --accent-soft, where the lightened badge
+   fill drops the muted token to 3.75:1. */
+:root[data-theme="dark"] .thread-row.selected .count-badge {
+  color: #aebccc;
+}
+
 .important-star {
-  color: #f0b429;
+  color: var(--star);
   flex: 0 0 auto;
 }
 
@@ -897,8 +947,10 @@ p {
   min-width: 0;
 }
 
+/* 18/16/13.5 keeps at least a 1.18x step, so headings separate from body text
+   by size and not only by weight. */
 .reader-title h1 {
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 650;
   line-height: 1.3;
   overflow: hidden;
@@ -964,6 +1016,14 @@ p {
   margin-bottom: 14px;
 }
 
+/* Long lines lose the reader's place on the way back to the left edge. Real
+   emails carry fixed-width tables, so cap the text blocks rather than the
+   container, and let wide tables scroll inside themselves. */
+.email-body > :where(p, li, blockquote, pre, h1, h2, h3, h4, h5, h6),
+.email-text {
+  max-width: 72ch;
+}
+
 .message-card {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -1025,49 +1085,90 @@ p {
 
 .message-recipients {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin-top: 2px;
-  font-size: 11.5px;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 3px;
+  font-size: 12px;
   color: var(--muted);
 }
 
-.recipient-text {
+.recipient-label {
+  flex: none;
+  margin-right: 5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.recipient-label.cc {
+  font-style: italic;
+}
+
+/* Addresses wrap on their own lines. The entry is inline-block so a
+   "Name <email>" pair never breaks in half, and the ellipsis that used to hide
+   every recipient after the first is gone. */
+.address-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 4px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.message-recipients.expanded {
-  align-items: flex-start;
+.address-details .address-items {
+  flex: 1 1 12ch;
+  min-width: 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
-.message-recipients.expanded .recipient-text {
-  max-height: 132px;
-  overflow-x: hidden;
+.address-details.expanded .address-items {
+  flex-basis: 100%;
+}
+
+/* A 308-attendee invitation must not push the rest of the card off screen, so a
+   fully expanded list scrolls inside itself. Short lists never get this class. */
+.address-details.long.expanded .address-items {
+  max-height: 260px;
   overflow-y: auto;
-  padding-right: 4px;
+  padding-right: 6px;
+}
+
+/* Each address is a unit that wraps to its own line, and breaks internally only
+   when the pane is too narrow for the address itself — a long corporate address
+   in a 340px reader would otherwise overflow the column. */
+.address-item {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
   white-space: normal;
 }
 
+.address-sep {
+  margin-right: 4px;
+  color: var(--muted);
+}
+
 .address {
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .address-name {
   color: var(--text);
 }
 
+/* The address does not need to be smaller than the name: at 11.5px parent size
+   a 0.95em fallback lands under 11px, which is below the legible floor. */
 .address-email {
   margin-left: 4px;
   color: var(--muted);
-  font-size: 0.92em;
+  font-size: 1em;
+  overflow-wrap: anywhere;
 }
 
 .recipient-toggle {
   flex: none;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--accent-text);
   white-space: nowrap;
@@ -1163,13 +1264,16 @@ p {
 
 /* -------------------------------------------------------------- email body */
 
+/* The message card is already the container, so the body is a reading surface
+   inside it rather than a second card: a hairline separates the two, with no
+   second radius or shadow. */
 .email-body {
-  margin: 0 16px 16px;
-  padding: 16px 18px;
+  margin: 0;
+  padding: 14px 18px 18px;
   background: #ffffff;
   color: #1a1a1a;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
   font-size: 13.5px;
   line-height: 1.55;
   overflow-x: auto;
@@ -1200,8 +1304,13 @@ p {
   color: #4a5666;
 }
 
-.email-body a {
-  color: #1a56c4;
+/* The sanitizer keeps author colors for fidelity, which means a message can set
+   a link to something unreadable (#51a7f9 measures 2.5:1 on white). Links are
+   the one element where readability has to win over fidelity, so this is the
+   single !important in the body styles: author inline color loses. */
+.email-body a,
+.email-body a:visited {
+  color: #1a56c4 !important;
 }
 
 .email-body pre {
@@ -1214,7 +1323,8 @@ p {
   margin: 10px 0 0;
   background: var(--panel-alt);
   color: var(--text-soft);
-  border-color: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 8px;
 }
 
 :root[data-theme="dark"] .email-body.quoted {
@@ -1223,12 +1333,12 @@ p {
 }
 
 .email-text {
-  margin: 0 16px 16px;
-  padding: 16px 18px;
+  margin: 0;
+  padding: 14px 18px 18px;
   background: #ffffff;
   color: #1a1a1a;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 13.5px;
   line-height: 1.55;
@@ -1240,7 +1350,8 @@ p {
   margin: 10px 0 0;
   background: var(--panel-alt);
   color: var(--text-soft);
-  border-color: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 8px;
   font-size: 12.5px;
 }
 
@@ -1343,7 +1454,7 @@ p {
   border-radius: 7px;
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.03em;
   flex: 0 0 auto;
@@ -1428,6 +1539,12 @@ p {
 .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  /* A week row is as tall as its busiest day, so no event gets clipped and all
+     seven cells in that week stay aligned. */
+  grid-auto-rows: minmax(84px, auto);
+  /* Inside the column-flex .calendar this would otherwise shrink to the
+     viewport and clip late events; the calendar itself scrolls instead. */
+  flex: none;
   border-top: 1px solid var(--border);
   border-left: 1px solid var(--border);
   border-radius: 8px;
@@ -1439,7 +1556,6 @@ p {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  min-height: 58px;
   padding: 3px 4px;
   text-align: left;
   cursor: pointer;
@@ -1479,7 +1595,7 @@ p {
 
 .calendar-cell.today .calendar-daynum {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .calendar-cell-events {
@@ -1489,15 +1605,17 @@ p {
   min-width: 0;
 }
 
+/* Time sits above the title instead of beside it. Side by side, the time ate
+   ~30px of a 115px cell, so every title clipped after a dozen characters. */
 .calendar-event-label {
   display: flex;
-  align-items: baseline;
-  gap: 3px;
+  flex-direction: column;
+  gap: 0;
   width: 100%;
-  padding: 0 2px;
+  padding: 1px 3px;
   border-radius: 3px;
-  font-size: 9.5px;
-  line-height: 1.25;
+  font-size: 11px;
+  line-height: 1.35;
   color: var(--text-soft);
   text-align: left;
   overflow: hidden;
@@ -1515,20 +1633,34 @@ p {
 
 .calendar-event-time {
   flex: 0 0 auto;
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted);
 }
 
 .calendar-event-title {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  word-break: break-word;
 }
 
+/* A button, not inert text: the day cell only shows two events, so this is the
+   way into the rest of them. */
 .calendar-more {
-  padding-left: 2px;
-  font-size: 9px;
-  color: var(--muted);
+  padding: 1px 3px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--accent-text);
+}
+
+.calendar-more:hover {
+  background: var(--accent-soft);
+  text-decoration: underline;
 }
 
 .calendar-day {
@@ -1667,7 +1799,7 @@ p {
 }
 
 .detail-label {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -1812,7 +1944,7 @@ p {
 
 .event-tag {
   margin-left: 8px;
-  font-size: 10.5px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--accent-text);
@@ -1822,7 +1954,21 @@ p {
 }
 
 .event-attendees {
-  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  width: 100%;
+}
+
+.event-attendees-count {
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.event-attendees .address-details {
+  font-size: 12.5px;
+  color: var(--text-soft);
 }
 
 /* ------------------------------------------------------------- empty states */
@@ -1850,7 +1996,7 @@ p {
 }
 
 .empty-state h2 {
-  font-size: 16px;
+  font-size: 18px;
 }
 
 .empty-state p {
@@ -1935,6 +2081,30 @@ p {
 @keyframes shimmer {
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
+}
+
+/* The shimmer is infinite, and background transitions are decoration. Keep the
+   skeleton visible as a static tint and shorten transitions rather than
+   deleting them, so hover and selection still register. */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+    opacity: 0.75;
+  }
+
+  .progress > div,
+  .thread-row,
+  .sidebar,
+  .toast,
+  .collapsed-message {
+    transition-duration: 0.01ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ------------------------------------------------------------------- modal */
@@ -2309,12 +2479,11 @@ p {
   }
 
   .email-body {
-    margin: 0 8px 12px;
     padding: 12px;
   }
 
   .email-text {
-    margin: 0 8px 12px;
+    padding: 12px;
   }
 
   .reader-scroll {
@@ -2329,6 +2498,112 @@ select:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+/* ----------------------------------------------------- archive switcher / pdf */
+
+.archive-switcher {
+  padding: 8px 12px;
+}
+
+.archive-switcher label,
+.recent-archives > span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.archive-controls {
+  display: flex;
+  gap: 6px;
+}
+
+.archive-controls select {
+  min-width: 0;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: inherit;
+}
+
+.archive-notice {
+  margin: 4px 12px 12px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.recent-archives {
+  max-height: 160px;
+  overflow-y: auto;
+  margin: 14px 0;
+}
+
+.recent-archive {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.recent-archive:hover {
+  background: var(--panel-alt);
+}
+
+.recent-archive small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.pdf-download {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.pdf-download > .message-tool {
+  width: auto;
+  min-width: 30px;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.pdf-download .error-text {
+  max-width: 300px;
+  font-size: 12px;
+  white-space: normal;
+}
+
+.export-options > .pdf-download {
+  display: flex;
+}
+
+.export-options > .pdf-download .export-option {
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 @media print {
@@ -2381,31 +2656,8 @@ select:focus-visible,
     break-inside: avoid;
   }
 
-  .message-recipients.expanded .recipient-text {
-    max-height: none;
-    overflow: visible;
+  /* A recipient list collapsed on screen must print in full. */
+  .address-details .recipient-toggle {
+    display: none !important;
   }
 }
-
-.archive-switcher { padding: 8px 12px; }
-.archive-switcher label, .recent-archives > span { display: block; font-size: 11px; color: var(--muted); margin-bottom: 6px; }
-.archive-controls { display: flex; gap: 6px; }
-.archive-controls select { min-width: 0; width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: inherit; }
-.archive-notice { margin: 4px 12px 12px; font-size: 11px; line-height: 1.5; color: var(--muted); }
-.recent-archives { max-height: 160px; overflow-y: auto; margin: 14px 0; }
-.recent-archive { display: block; width: 100%; text-align: left; padding: 7px 9px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
-.recent-archive:hover { background: var(--panel-alt); }
-.recent-archive small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); margin-top: 3px; }
-.pdf-download { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.pdf-download > .message-tool {
-  width: auto;
-  min-width: 30px;
-  padding: 0 4px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-.pdf-download .error-text { max-width: 300px; font-size: 12px; white-space: normal; }
-.export-options > .pdf-download { display: flex; }
-.export-options > .pdf-download .export-option { width: 100%; text-align: left; color: inherit; font: inherit; cursor: pointer; }
-button:disabled { cursor: wait; opacity: .65; }

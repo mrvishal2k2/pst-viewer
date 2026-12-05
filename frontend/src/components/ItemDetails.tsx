@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { MessageDetail } from "../types";
 import { displayName, formatDay, formatFullDate, formatTime, parseDate, plural } from "../lib/format";
-import { AddressList } from "./Address";
+import { AddressDetails } from "./Address";
 import { Avatar } from "./Avatar";
 import {
   ClockIcon,
@@ -181,11 +181,10 @@ export function EventDetails({ message }: { message: MessageDetail }) {
       {message.to.length ? (
         <div className="event-row">
           <ReplyIcon size={16} />
-          <span className="event-attendees">
-            {plural(message.to.length, "attendee")} ·{" "}
-            <AddressList values={message.to} limit={6} />
-            {message.to.length > 6 ? ` +${message.to.length - 6}` : ""}
-          </span>
+          <div className="event-attendees">
+            <span className="event-attendees-count">{plural(message.to.length, "attendee")}</span>
+            <AddressDetails values={message.to} collapsedLimit={4} />
+          </div>
         </div>
       ) : null}
     </div>

@@ -147,7 +147,12 @@ function PreviewModal({
         aria-label={`Preview ${attachment.name}`}
         ref={dialogRef}
         onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          // Escape has to be handled here: stopPropagation below keeps it from
+          // ever reaching the window listener.
+          if (event.key === "Escape") onClose();
+          event.stopPropagation();
+        }}
       >
         <header className="modal-header">
           <div className="preview-title">

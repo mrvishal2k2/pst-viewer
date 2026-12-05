@@ -316,7 +316,20 @@ export function Calendar({ items, selectedId, loading, onSelect }: Props) {
                   </button>
                 ))}
                 {cellEvents.length > 2 ? (
-                  <span className="calendar-more">+{cellEvents.length - 2} more</span>
+                  <button
+                    type="button"
+                    className="calendar-more"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedDay(cell.key);
+                      if (!cell.inMonth) setCursor(startOfMonth(cell.date));
+                    }}
+                    title={`Show all ${plural(cellEvents.length, "event")} on ${formatDay(
+                      cell.date.toISOString(),
+                    )}`}
+                  >
+                    +{cellEvents.length - 2} more
+                  </button>
                 ) : null}
               </div>
             </div>
