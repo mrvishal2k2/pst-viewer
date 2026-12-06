@@ -4,7 +4,11 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Keep Tab inside a modal and return focus to the trigger when it closes. */
-export function useFocusTrap(active: boolean, container: RefObject<HTMLElement | null>): void {
+export function useFocusTrap(
+  active: boolean,
+  container: RefObject<HTMLElement | null>,
+  initialFocus?: RefObject<HTMLElement | null>,
+): void {
   useEffect(() => {
     if (!active) return;
     const node = container.current;
@@ -15,8 +19,13 @@ export function useFocusTrap(active: boolean, container: RefObject<HTMLElement |
         (element) => element.getClientRects().length > 0,
       );
 
-    const first = items()[0];
-    (first ?? node).focus();
+    const target = initialFocus?.current;
+    if (target && node.contains(target) && !target.hasAttribute("disabled")) {
+      target.focus();
+    } else {
+      const first = items()[0];
+      (first ?? node).focus();
+    }
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Tab") return;
@@ -39,7 +48,7 @@ export function useFocusTrap(active: boolean, container: RefObject<HTMLElement |
     node.addEventListener("keydown", onKeyDown);
     return () => {
       node.removeEventListener("keydown", onKeyDown);
-      previous?.focus();
+      if (previous?.isConnected) previous.focus();
     };
-  }, [active, container]);
+  }, [active, container, initialFocus]);
 }

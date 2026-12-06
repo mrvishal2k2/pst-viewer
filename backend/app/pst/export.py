@@ -55,19 +55,28 @@ def build_eml(
         message["Message-ID"] = f"<{message_id}>"
 
     message.set_content(body_text or "")
+    html_part = None
     if body_html:
         message.add_alternative(body_html, subtype="html")
+        candidate = message.get_body(preferencelist=("html",))
+        if isinstance(candidate, EmailMessage):
+            html_part = candidate
 
-    for name, mime_type, data, content_id in attachments:
+    inline_items = [item for item in attachments if item[3]]
+    regular_items = [item for item in attachments if not item[3]]
+
+    for name, mime_type, data, content_id in inline_items:
         maintype, _, subtype = media_type(mime_type).partition("/")
         filename = safe_filename(name, "attachment")
-        if content_id:
-            message.add_attachment(
+        cid = f"<{clean_header(content_id).strip('<>')}>"
+        if html_part is not None:
+            html_part.add_related(
                 data,
                 maintype=maintype,
                 subtype=subtype,
+                cid=cid,
                 filename=filename,
-                cid=f"<{clean_header(content_id).strip('<>')}>",
+                disposition="inline",
             )
         else:
             message.add_attachment(
@@ -75,7 +84,18 @@ def build_eml(
                 maintype=maintype,
                 subtype=subtype,
                 filename=filename,
+                cid=cid,
             )
+
+    for name, mime_type, data, _content_id in regular_items:
+        maintype, _, subtype = media_type(mime_type).partition("/")
+        filename = safe_filename(name, "attachment")
+        message.add_attachment(
+            data,
+            maintype=maintype,
+            subtype=subtype,
+            filename=filename,
+        )
     return message.as_bytes()
 
 

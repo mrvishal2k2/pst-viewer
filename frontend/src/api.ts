@@ -31,7 +31,9 @@ export async function downloadFile(url: string): Promise<void> {
   const disposition = response.headers.get("Content-Disposition") ?? "";
   const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
   const ordinary = disposition.match(/filename="([^"]+)"/i)?.[1];
-  let filename = ordinary ?? "export.pdf";
+  const format = new URLSearchParams(url.split("?")[1] ?? "").get("format");
+  const fallbackExt = format === "eml-zip" ? "zip" : format || "pdf";
+  let filename = ordinary ?? `export.${fallbackExt}`;
   if (encoded) { try { filename = decodeURIComponent(encoded); } catch { /* use fallback */ } }
   const href = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -51,6 +53,7 @@ export function createApi(archiveId?: string) {
   const url = (path: string) => archiveId
     ? `${path}${path.includes("?") ? "&" : "?"}archive_id=${encodeURIComponent(archiveId)}` : path;
   const scoped = <T,>(path: string) => request<T>(url(path));
+  let openController: AbortController | null = null;
   return {
     overview: () => scoped<Overview>("/api/overview"),
     status: () => scoped<Status>("/api/status"),
@@ -58,9 +61,23 @@ export function createApi(archiveId?: string) {
     archives: () => request<ArchiveSnapshot>("/api/archives"),
     activate: (id: string) => request<Status>(`/api/archives/${encodeURIComponent(id)}/activate`, {method:"POST"}),
     close: (id: string) => request<void>(`/api/archives/${encodeURIComponent(id)}`, {method:"DELETE"}),
-    open: (path: string) => request<Status>("/api/open", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }),
-    }),
+    open: (path: string) => {
+      openController?.abort();
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      openController = controller;
+      return request<Status>("/api/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+        signal: controller?.signal,
+      }).finally(() => {
+        if (openController === controller) openController = null;
+      });
+    },
+    cancelOpen: () => {
+      openController?.abort();
+      openController = null;
+    },
     pick: () => request<{ path: string }>("/api/pick", { method: "POST" }),
     threads: (params: Record<string, QueryValue>) => scoped<Page<ThreadSummary>>(`/api/threads?${toQuery(params)}`),
     thread: (key: string) => scoped<{key:string; subject:string; messages:MessageDetail[]}>(`/api/threads/${encodeURIComponent(key)}`),

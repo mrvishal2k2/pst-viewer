@@ -949,6 +949,7 @@ class PstArchive:
         has_attachments: bool | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
+        sort: str = "newest",
     ) -> list[MessageRecord]:
         with self._lock:
             records = self._records_in(folder_id)
@@ -977,9 +978,27 @@ class PstArchive:
                 if terms or phrases:
                     scores[record.id] = _relevance(record, terms, phrases)
                 output.append(record)
+            floor = datetime.min.replace(tzinfo=UTC)
+            if sort == "largest":
+                output.sort(
+                    key=lambda item: (item.size, item.sent_at or item.received_at or floor),
+                    reverse=True,
+                )
+                return output
+            if sort == "oldest":
+                def oldest_key(item: MessageRecord):
+                    when = (
+                        item.start_at or item.sent_at or item.received_at
+                        if kind_set == {"appointment"}
+                        else item.sent_at or item.received_at
+                    )
+                    return (when is None, when or floor, -scores.get(item.id, 0))
+
+                output.sort(key=oldest_key)
+                return output
             output.sort(
                 key=lambda item: (
-                    item.sent_at or item.received_at or datetime.min.replace(tzinfo=UTC),
+                    item.sent_at or item.received_at or floor,
                     scores.get(item.id, 0),
                 ),
                 reverse=True,
@@ -993,7 +1012,7 @@ class PstArchive:
                     key=lambda item: (
                         item.is_complete,
                         item.end_at is None,
-                        item.end_at or datetime.min.replace(tzinfo=UTC),
+                        item.end_at or floor,
                         item.subject.casefold(),
                     )
                 )
@@ -1003,7 +1022,7 @@ class PstArchive:
                         item.start_at
                         or item.sent_at
                         or item.received_at
-                        or datetime.min.replace(tzinfo=UTC)
+                        or floor
                     ),
                     reverse=True,
                 )
@@ -1018,6 +1037,7 @@ class PstArchive:
         has_attachments: bool | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
+        sort: str = "newest",
     ) -> list[dict[str, Any]]:
         records = self.messages(
             folder_id,
@@ -1036,7 +1056,7 @@ class PstArchive:
             ]
         terms, phrases = _query_parts(query)
         floor = datetime.min.replace(tzinfo=UTC)
-        scored: list[tuple[datetime, int, dict[str, Any]]] = []
+        scored: list[tuple[datetime, int, int, dict[str, Any]]] = []
         for group in groups:
             summary = group.summary()
             score = (
@@ -1044,6 +1064,7 @@ class PstArchive:
                 if (terms or phrases)
                 else 0
             )
+            total_size = sum(message.size for message in group.messages)
             latest = max(
                 (
                     message.sent_at or message.received_at or floor
@@ -1051,11 +1072,16 @@ class PstArchive:
                 ),
                 default=floor,
             )
-            scored.append((latest, score, summary))
+            scored.append((latest, total_size, score, summary))
         # Date is the primary order everywhere, including search results. Relevance
         # only breaks ties between items with the same timestamp.
-        scored.sort(key=lambda pair: (pair[0], pair[1]), reverse=True)
-        return [summary for _, _, summary in scored]
+        if sort == "largest":
+            scored.sort(key=lambda pair: (pair[1], pair[0], pair[2]), reverse=True)
+        elif sort == "oldest":
+            scored.sort(key=lambda pair: (pair[0] == floor, pair[0], -pair[2]))
+        else:
+            scored.sort(key=lambda pair: (pair[0], pair[2]), reverse=True)
+        return [summary for _, _, _, summary in scored]
 
     def thread(self, key: str) -> list[MessageRecord]:
         with self._lock:

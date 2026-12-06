@@ -5,10 +5,11 @@ import { AddressDetails } from "./Address";
 import { Avatar } from "./Avatar";
 import {
   ClockIcon,
-  MailIcon,
+  ContactIcon,
   PinIcon,
-  ReplyIcon,
+  RepeatIcon,
   TaskIcon,
+  UsersIcon,
 } from "./Icons";
 
 function Field({
@@ -33,6 +34,10 @@ function phoneHref(value: string): string {
   return `tel:${value.replace(/[^+\d]/g, "")}`;
 }
 
+function isEmailAddress(value: string): boolean {
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value.trim());
+}
+
 export function ContactDetails({ message }: { message: MessageDetail }) {
   const name = message.contact_name || message.subject;
   const role = [message.contact_title, message.contact_company].filter(Boolean).join(" · ");
@@ -52,7 +57,7 @@ export function ContactDetails({ message }: { message: MessageDetail }) {
       <div className="contact-identity">
         <Avatar name={name} size={52} />
         <div>
-          <h2>{name}</h2>
+          <div className="contact-name">{name}</div>
           {role ? <p>{role}</p> : null}
         </div>
       </div>
@@ -61,7 +66,11 @@ export function ContactDetails({ message }: { message: MessageDetail }) {
         <div className="detail-grid">
           <Field label="Email">
             {message.contact_email ? (
-              <a href={`mailto:${message.contact_email}`}>{message.contact_email}</a>
+              isEmailAddress(message.contact_email) ? (
+                <a href={`mailto:${message.contact_email}`}>{message.contact_email}</a>
+              ) : (
+                <span>{message.contact_email}</span>
+              )
             ) : null}
           </Field>
           <Field label="Business phone">
@@ -97,7 +106,7 @@ export function TaskDetails({ message }: { message: MessageDetail }) {
         : null
       : Math.max(0, Math.min(100, Math.round(message.task_percent)));
   const due = parseDate(message.end_at);
-  const overdue = Boolean(due && !message.is_complete && due.getTime() < Date.now());
+  const pastDue = Boolean(due && !message.is_complete && due.getTime() < Date.now());
 
   return (
     <div className="detail-card task-card">
@@ -110,7 +119,14 @@ export function TaskDetails({ message }: { message: MessageDetail }) {
       </div>
 
       {percent !== null ? (
-        <div className={`task-progress ${message.is_complete ? "complete" : ""}`}>
+        <div
+          className={`task-progress ${message.is_complete ? "complete" : ""}`}
+          role="progressbar"
+          aria-valuenow={percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Task completion"
+        >
           <div style={{ width: `${percent}%` }} />
         </div>
       ) : null}
@@ -118,9 +134,9 @@ export function TaskDetails({ message }: { message: MessageDetail }) {
       <div className="detail-grid">
         <Field label="Due" wide>
           {message.end_at ? (
-            <span className={overdue ? "overdue" : ""}>
+            <span className={pastDue ? "past-due" : ""}>
               {formatFullDate(message.end_at)}
-              {overdue ? " · overdue" : ""}
+              {pastDue ? " · past due" : ""}
             </span>
           ) : (
             <span className="detail-muted">No due date</span>
@@ -160,7 +176,7 @@ export function EventDetails({ message }: { message: MessageDetail }) {
       </div>
       {message.recurrence?.text ? (
         <div className="event-row event-recurrence">
-          <ClockIcon size={16} />
+          <RepeatIcon size={16} />
           <span>{message.recurrence.text}</span>
         </div>
       ) : null}
@@ -172,7 +188,7 @@ export function EventDetails({ message }: { message: MessageDetail }) {
       ) : null}
       {message.organizer ? (
         <div className="event-row">
-          <MailIcon size={16} />
+          <ContactIcon size={16} />
           <span>
             Organizer <strong>{displayName(message.organizer)}</strong>
           </span>
@@ -180,7 +196,7 @@ export function EventDetails({ message }: { message: MessageDetail }) {
       ) : null}
       {message.to.length ? (
         <div className="event-row">
-          <ReplyIcon size={16} />
+          <UsersIcon size={16} />
           <div className="event-attendees">
             <span className="event-attendees-count">{plural(message.to.length, "attendee")}</span>
             <AddressDetails values={message.to} collapsedLimit={4} />

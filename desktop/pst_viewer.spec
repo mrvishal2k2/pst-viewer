@@ -21,6 +21,7 @@ hiddenimports = (
     collect_submodules("uvicorn")
     + collect_submodules("webview")
     + ["pypff", "backend.app.main"]
+    + (["backend.app.api.macos_picker", "desktop.file_dialog"] if sys.platform == "darwin" else [])
 )
 
 a = Analysis(
@@ -50,7 +51,7 @@ exe = EXE(
     upx=False,
     console=False,
     disable_windowed_traceback=False,
-    argv_emulation=True,
+    argv_emulation=(sys.platform == "darwin"),
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,

@@ -1,4 +1,4 @@
-import type { MessageSummary } from "../types";
+import { useEffect, useRef } from "react";
 import {
   dayKey,
   displayName,
@@ -8,8 +8,9 @@ import {
   formatTime,
   plural,
 } from "../lib/format";
+import type { MessageSummary } from "../types";
 import { Avatar } from "./Avatar";
-import { ClockIcon, PaperclipIcon, PinIcon } from "./Icons";
+import { ContactIcon, PaperclipIcon, PinIcon } from "./Icons";
 
 interface Props {
   items: MessageSummary[];
@@ -17,8 +18,10 @@ interface Props {
   kind: "appointment" | "contact" | "task" | "note" | "mixed";
   selectedId: string | null;
   loading: boolean;
+  hasFilters?: boolean;
   onSelect: (item: MessageSummary) => void;
   onLoadMore?: () => void;
+  onClearFilters?: () => void;
 }
 
 function metaLine(item: MessageSummary, kind: Props["kind"]): string {
@@ -47,10 +50,27 @@ function metaLine(item: MessageSummary, kind: Props["kind"]): string {
   return formatListDate(item.sent_at) || "Note";
 }
 
-export function ItemList({ items, total = 0, kind, selectedId, loading, onSelect, onLoadMore }: Props) {
+export function ItemList({
+  items,
+  total = 0,
+  kind,
+  selectedId,
+  loading,
+  hasFilters = false,
+  onSelect,
+  onLoadMore,
+  onClearFilters,
+}: Props) {
+  const selectedRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    selectedRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedId]);
+
   if (loading && !items.length) {
     return (
-      <div className="list-skeletons">
+      <div className="list-skeletons" aria-busy="true">
         {Array.from({ length: 6 }).map((_, index) => (
           <div className="skeleton-row" key={index}>
             <div className="skeleton avatar" />
@@ -67,8 +87,17 @@ export function ItemList({ items, total = 0, kind, selectedId, loading, onSelect
   if (!items.length) {
     return (
       <div className="list-empty">
-        <p>Nothing in this view.</p>
-        <span>The archive has no items of this kind.</span>
+        <p>{hasFilters ? "No matching items." : "Nothing in this view."}</p>
+        <span>
+          {hasFilters
+            ? "No items match your current search or filter settings."
+            : "The archive has no items of this kind."}
+        </span>
+        {hasFilters && onClearFilters ? (
+          <button type="button" className="button compact" onClick={onClearFilters}>
+            Clear filters
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -82,54 +111,65 @@ export function ItemList({ items, total = 0, kind, selectedId, loading, onSelect
       groups.set(key, bucket);
     }
     return (
-      <div className="item-list">
+      <div className={`item-list ${loading ? "is-reloading" : ""}`} aria-busy={loading}>
         {[...groups.entries()].map(([key, group]) => (
           <section className="item-group" key={key}>
-            <h3 className="item-group-title">
+            <h2 className="item-group-title">
               {formatDay(group[0].start_at ?? group[0].sent_at)}
               <span>{plural(group.length, "event")}</span>
-            </h3>
-            {group.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                className={`item-row ${selectedId === item.id ? "selected" : ""}`}
-                onClick={() => onSelect(item)}
-              >
-                <div className="item-time">
-                  {item.is_all_day ? (
-                    <strong>All day</strong>
-                  ) : (
-                    <>
-                      <strong>{formatTime(item.start_at)}</strong>
-                      <span>{formatTime(item.end_at)}</span>
-                    </>
-                  )}
-                </div>
-                <div className="item-main">
-                  <div className="item-title">{item.subject}</div>
-                  <div className="item-meta">
-                    {item.location ? (
-                      <span className="meta-chip">
-                        <PinIcon size={12} />
-                        {item.location}
-                      </span>
-                    ) : null}
-                    {item.is_recurring ? <span className="meta-chip">Recurring</span> : null}
-                    <span className="meta-chip">
-                      <ClockIcon size={12} />
-                      {item.organizer ? displayName(item.organizer) : "No organizer"}
-                    </span>
+            </h2>
+            {group.map((item) => {
+              const selected = selectedId === item.id;
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  ref={selected ? selectedRef : undefined}
+                  aria-current={selected ? "true" : undefined}
+                  className={`item-row ${selected ? "selected" : ""}`}
+                  onClick={() => onSelect(item)}
+                >
+                  <div className="item-time">
+                    {item.is_all_day ? (
+                      <strong>All day</strong>
+                    ) : (
+                      <>
+                        <strong>{formatTime(item.start_at)}</strong>
+                        <span>{formatTime(item.end_at)}</span>
+                      </>
+                    )}
                   </div>
-                  {item.snippet ? <div className="item-snippet">{item.snippet}</div> : null}
-                </div>
-              </button>
-            ))}
+                  <div className="item-main">
+                    <div className="item-title">{item.subject}</div>
+                    <div className="item-meta">
+                      {item.location ? (
+                        <span className="meta-chip">
+                          <PinIcon size={12} />
+                          {item.location}
+                        </span>
+                      ) : null}
+                      {item.is_recurring ? <span className="meta-chip">Recurring</span> : null}
+                      <span className="meta-chip">
+                        <ContactIcon size={12} />
+                        {item.organizer ? displayName(item.organizer) : "No organizer"}
+                      </span>
+                    </div>
+                    {item.snippet ? <div className="item-snippet">{item.snippet}</div> : null}
+                  </div>
+                </button>
+              );
+            })}
           </section>
         ))}
         {onLoadMore && total > items.length ? (
           <div className="list-more">
-            <button type="button" className="button compact" disabled={loading} onClick={onLoadMore}>
+            <button
+              type="button"
+              className="button compact"
+              disabled={loading}
+              aria-busy={loading}
+              onClick={onLoadMore}
+            >
               {loading
                 ? "Loading…"
                 : `Show more (${(total - items.length).toLocaleString()} remaining)`}
@@ -141,47 +181,58 @@ export function ItemList({ items, total = 0, kind, selectedId, loading, onSelect
   }
 
   return (
-    <div className="item-list">
-      {items.map((item) => (
-        <button
-          type="button"
-          key={item.id}
-          className={[
-            "item-row",
-            "simple",
-            selectedId === item.id ? "selected" : "",
-            kind === "task" && item.is_complete ? "completed" : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          onClick={() => onSelect(item)}
-        >
-          {kind === "contact" ? (
-            <Avatar name={item.contact_name || item.subject || item.sender_name} size={34} />
-          ) : null}
-          <div className="item-main">
-            <div className="item-title">
-              {kind === "contact" ? item.contact_name || item.subject : item.subject}
+    <div className={`item-list ${loading ? "is-reloading" : ""}`} aria-busy={loading}>
+      {items.map((item) => {
+        const selected = selectedId === item.id;
+        return (
+          <button
+            type="button"
+            key={item.id}
+            ref={selected ? selectedRef : undefined}
+            aria-current={selected ? "true" : undefined}
+            className={[
+              "item-row",
+              "simple",
+              selected ? "selected" : "",
+              kind === "task" && item.is_complete ? "completed" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            onClick={() => onSelect(item)}
+          >
+            {kind === "contact" ? (
+              <Avatar name={item.contact_name || item.subject || item.sender_name} size={34} />
+            ) : null}
+            <div className="item-main">
+              <div className="item-title">
+                {kind === "contact" ? item.contact_name || item.subject : item.subject}
+              </div>
+              <div className="item-meta">{metaLine(item, kind)}</div>
+              {item.snippet && kind !== "contact" ? (
+                <div className="item-snippet">{item.snippet}</div>
+              ) : null}
             </div>
-            <div className="item-meta">{metaLine(item, kind)}</div>
-            {item.snippet && kind !== "contact" ? (
-              <div className="item-snippet">{item.snippet}</div>
-            ) : null}
-          </div>
-          <div className="item-side">
-            {item.has_attachments ? (
-              <span className="meta-chip">
-                <PaperclipIcon size={12} />
-                {item.attachment_count}
-              </span>
-            ) : null}
-            {item.size ? <span className="item-size">{formatBytes(item.size)}</span> : null}
-          </div>
-        </button>
-      ))}
+            <div className="item-side">
+              {item.has_attachments ? (
+                <span className="meta-chip">
+                  <PaperclipIcon size={12} />
+                  {item.attachment_count}
+                </span>
+              ) : null}
+              {item.size ? <span className="item-size">{formatBytes(item.size)}</span> : null}
+            </div>
+          </button>
+        );
+      })}
       {onLoadMore && total > items.length ? (
         <div className="list-more">
-          <button type="button" className="button compact" disabled={loading} onClick={onLoadMore}>
+          <button
+            type="button"
+            className="button compact"
+            disabled={loading}
+            aria-busy={loading}
+            onClick={onLoadMore}
+          >
             {loading
               ? "Loading…"
               : `Show more (${(total - items.length).toLocaleString()} remaining)`}

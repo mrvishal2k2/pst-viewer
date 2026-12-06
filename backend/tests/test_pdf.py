@@ -129,3 +129,37 @@ def test_pdf_route_reports_limits_and_indexing_errors(archive, client, monkeypat
     assert client.get("/api/export?format=pdf&limit=1").status_code == 413
     monkeypatch.setattr(archive, "status", lambda: {"indexing": True})
     assert client.get("/api/export?format=pdf").status_code == 409
+
+
+def test_pdf_task_progress_and_non_mail_metadata():
+    reader = build(
+        [
+            detail(
+                kind="task",
+                subject="Audit dependency licenses",
+                sender_name="Unknown sender",
+                sender_email="",
+                to=[],
+                task_status="In progress",
+                task_percent=60.0,
+                task_owner="Bob Patel",
+                organizer="Bob Patel",
+            ),
+            detail(
+                kind="mail",
+                subject="Self-addressed",
+                sender_name="alice@example.com",
+                sender_email="alice@example.com",
+            ),
+        ]
+    )
+    task_text = reader.pages[0].extract_text()
+    assert "Progress: 60%" in task_text
+    assert "6000%" not in task_text
+    assert "Unknown sender" not in task_text
+    assert "Owner: Bob Patel" in task_text
+    assert "Organizer: Bob Patel" not in task_text
+
+    mail_text = reader.pages[1].extract_text()
+    assert "From: alice@example.com" in mail_text
+    assert "alice@example.com alice@example.com" not in mail_text

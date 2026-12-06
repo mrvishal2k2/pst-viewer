@@ -9,10 +9,10 @@ interface Props {
 export function EmptyState({ title, description, action }: Props) {
   return (
     <div className="empty-state">
-      <div className="empty-state-icon">
-        <MailIcon size={26} />
+      <div className="empty-state-head">
+        <MailIcon size={20} className="empty-state-glyph" />
+        <h1>{title}</h1>
       </div>
-      <h2>{title}</h2>
       <p>{description}</p>
       {action ? (
         <button type="button" className="button primary" onClick={action.onClick}>

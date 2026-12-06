@@ -19,5 +19,23 @@ npm ci --prefix frontend --include=dev
 npm --prefix frontend run build
 & $Python -m PyInstaller --clean --noconfirm desktop\pst_viewer.spec
 
+if (Test-Path "dist\PST-Viewer-windows.zip") {
+    Remove-Item "dist\PST-Viewer-windows.zip" -Force
+}
+Compress-Archive -Path "dist\PST Viewer" -DestinationPath "dist\PST-Viewer-windows.zip"
+
+$Iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+if (-not $Iscc) {
+    $Candidate = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+    if (Test-Path $Candidate) { $Iscc = $Candidate }
+}
+if ($Iscc) {
+    & $Iscc desktop\installer_windows.iss
+}
+
 Write-Host ""
 Write-Host "Built: dist\PST Viewer\PST Viewer.exe"
+Write-Host "Built: dist\PST-Viewer-windows.zip"
+if ($Iscc) {
+    Write-Host "Built: dist\PST-Viewer-windows-setup.exe"
+}

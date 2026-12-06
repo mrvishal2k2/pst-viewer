@@ -146,15 +146,34 @@ def _write_pdf(details: Iterable[dict], target: BinaryIO, *, title: str, archive
         )
         if item.get("source_notice"):
             add(item["source_notice"], small)
+        sender_name = str(item.get("sender_name") or "").strip()
+        sender_email = str(item.get("sender_email") or "").strip()
+        if (
+            item.get("kind") in {"task", "contact", "note"}
+            and not sender_email
+            and sender_name.lower() == "unknown sender"
+        ):
+            sender_display = ""
+        elif sender_name and sender_email and sender_name.lower() != sender_email.lower():
+            sender_display = f"{sender_name} <{sender_email}>"
+        else:
+            sender_display = sender_name or sender_email
+        organizer = item.get("organizer")
+        if (
+            item.get("kind") == "task"
+            and item.get("task_owner")
+            and organizer == item.get("task_owner")
+        ):
+            organizer = None
         fields = [
-            ("From", " ".join(filter(None, [item.get("sender_name"), item.get("sender_email")]))),
+            ("From", sender_display),
             ("To", "; ".join(item.get("to", []))),
             ("Cc", "; ".join(item.get("cc", []))),
             ("Date", _date(item.get("sent_at") or item.get("received_at"))),
             ("Start", _date(item.get("start_at"))),
             ("End", _date(item.get("end_at"))),
             ("Location", item.get("location")),
-            ("Organizer", item.get("organizer")),
+            ("Organizer", organizer),
             ("Recurrence", (item.get("recurrence") or {}).get("text")),
             ("Contact", item.get("contact_name")),
             ("Email", item.get("contact_email")),
@@ -172,7 +191,8 @@ def _write_pdf(details: Iterable[dict], target: BinaryIO, *, title: str, archive
         if item.get("is_all_day"):
             fields.append(("All day", "Yes"))
         if item.get("task_percent") is not None:
-            fields.append(("Progress", f"{item['task_percent'] * 100:g}%"))
+            pct = max(0.0, min(100.0, float(item["task_percent"])))
+            fields.append(("Progress", f"{pct:g}%"))
         for label, value in fields:
             if value:
                 add(f"{label}: {value}", meta)

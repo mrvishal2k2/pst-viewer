@@ -184,3 +184,45 @@ export const MoreIcon = (props: Props) => (
     <circle cx="19" cy="12" r="1.4" fill="currentColor" />
   </Icon>
 );
+
+export const RepeatIcon = (props: Props) => (
+  <Icon {...props}>
+    <path d="m17 2 4 4-4 4" />
+    <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+    <path d="m7 22-4-4 4-4" />
+    <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+  </Icon>
+);
+
+export const UsersIcon = (props: Props) => (
+  <Icon {...props}>
+    <circle cx="9" cy="8" r="3.5" />
+    <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+    <circle cx="16.5" cy="9" r="2.5" />
+    <path d="M16 14.5a5 5 0 0 1 5.5 5.5" />
+  </Icon>
+);
+
+export const HelpIcon = (props: Props) => (
+  <Icon {...props}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M9.5 9.5a2.6 2.6 0 0 1 4.9 1.1c0 1.8-2.4 2.2-2.4 3.6" />
+    <circle cx="12" cy="17" r="0.7" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
+export const InfoIcon = (props: Props) => (
+  <Icon {...props}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5" />
+    <circle cx="12" cy="8" r="0.7" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
+export const AlertIcon = (props: Props) => (
+  <Icon {...props}>
+    <path d="M12 4 3 19h18z" />
+    <path d="M12 10v4" />
+    <circle cx="12" cy="16.5" r="0.7" fill="currentColor" stroke="none" />
+  </Icon>
+);

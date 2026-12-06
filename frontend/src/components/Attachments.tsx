@@ -88,6 +88,7 @@ function PreviewModal({
   const officeMode = isOffice(attachment);
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(true, dialogRef);
 
@@ -134,7 +135,7 @@ function PreviewModal({
   return createPortal(
     <div
       className="modal-backdrop preview-backdrop"
-      onClick={onClose}
+      onMouseDown={onClose}
       role="presentation"
       onKeyDown={(event) => {
         if (event.key === "Escape") onClose();
@@ -144,9 +145,9 @@ function PreviewModal({
         className="modal preview-modal"
         role="dialog"
         aria-modal="true"
-        aria-label={`Preview ${attachment.name}`}
+        aria-labelledby="preview-modal-title"
         ref={dialogRef}
-        onClick={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           // Escape has to be handled here: stopPropagation below keeps it from
           // ever reaching the window listener.
@@ -156,7 +157,7 @@ function PreviewModal({
       >
         <header className="modal-header">
           <div className="preview-title">
-            <strong>{attachment.name}</strong>
+            <h2 id="preview-modal-title">{attachment.name}</h2>
             <span>
               {formatBytes(attachment.size)} · {attachment.mime_type}
             </span>
@@ -177,9 +178,47 @@ function PreviewModal({
         </header>
         <div className="preview-body">
           {isImage(attachment) ? (
-            <img className="preview-image" src={contentUrl} alt={attachment.name} />
+            mediaError ? (
+              <div className="preview-fallback">
+                <p className="preview-error">This image could not be displayed.</p>
+                <a
+                  className="button compact"
+                  href={api.attachmentUrl(messageId, attachment.id, true)}
+                  download={attachment.name}
+                >
+                  <DownloadIcon size={15} />
+                  Download
+                </a>
+              </div>
+            ) : (
+              <img
+                className="preview-image"
+                src={contentUrl}
+                alt={attachment.name}
+                onError={() => setMediaError(true)}
+              />
+            )
           ) : isPdf(attachment) ? (
-            <iframe className="preview-frame" src={contentUrl} title={attachment.name} />
+            mediaError ? (
+              <div className="preview-fallback">
+                <p className="preview-error">This PDF could not be previewed inline.</p>
+                <a
+                  className="button compact"
+                  href={api.attachmentUrl(messageId, attachment.id, true)}
+                  download={attachment.name}
+                >
+                  <DownloadIcon size={15} />
+                  Download
+                </a>
+              </div>
+            ) : (
+              <iframe
+                className="preview-frame"
+                src={contentUrl}
+                title={attachment.name}
+                onError={() => setMediaError(true)}
+              />
+            )
           ) : textMode || officeMode ? (
             error ? (
               <p className="preview-error">{error}</p>
@@ -211,33 +250,28 @@ export function Attachments({ messageId, attachments }: Props) {
             <div className="attachment-chip" key={attachment.id}>
               <span className="attachment-badge">{badge(attachment.mime_type, attachment.name)}</span>
               <div className="attachment-meta">
-                <a
-                  className="attachment-name"
-                  href={api.attachmentUrl(messageId, attachment.id)}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={previewable ? `Preview ${attachment.name}` : attachment.name}
-                  onClick={(event) => {
-                    if (!previewable) return;
-                    event.preventDefault();
-                    setPreview(attachment);
-                  }}
-                >
-                  {attachment.name}
-                </a>
+                {previewable ? (
+                  <button
+                    type="button"
+                    className="attachment-name attachment-name-button"
+                    title={`Preview ${attachment.name}`}
+                    onClick={() => setPreview(attachment)}
+                  >
+                    <span className="attachment-name-text">{attachment.name}</span>
+                    <EyeIcon size={13} className="attachment-preview-cue" />
+                  </button>
+                ) : (
+                  <a
+                    className="attachment-name"
+                    href={api.attachmentUrl(messageId, attachment.id, true)}
+                    download={attachment.name}
+                    title={`Download ${attachment.name}`}
+                  >
+                    {attachment.name}
+                  </a>
+                )}
                 <span className="attachment-size">{formatBytes(attachment.size)}</span>
               </div>
-              {previewable ? (
-                <button
-                  type="button"
-                  className="icon-button small"
-                  onClick={() => setPreview(attachment)}
-                  title={`Preview ${attachment.name}`}
-                  aria-label={`Preview ${attachment.name}`}
-                >
-                  <EyeIcon size={15} />
-                </button>
-              ) : null}
               <a
                 className="icon-button small"
                 href={api.attachmentUrl(messageId, attachment.id, true)}
@@ -253,6 +287,7 @@ export function Attachments({ messageId, attachments }: Props) {
       </div>
       {preview ? (
         <PreviewModal
+          key={preview.id}
           messageId={messageId}
           attachment={preview}
           onClose={() => setPreview(null)}

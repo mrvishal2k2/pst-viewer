@@ -52,11 +52,11 @@ def _start_server(port: int):
 
 
 def _install_file_picker() -> None:
-    """Route the web UI's "Browse…" button to the native window's file dialog.
+    """Route the web UI's "Browse…" button to a native open panel.
 
-    The HTTP server answers on a worker thread, and macOS aborts the process if a
-    GUI window is created there. pywebview marshals these dialogs to the main
-    thread and blocks until the selection is made.
+    The HTTP server answers on a worker thread. On macOS, the AppKit panel runs
+    on the GUI thread without extension UTIs so .pst and .ost files remain
+    selectable; other platforms use pywebview's dialog directly.
     """
     import webview
 
@@ -66,6 +66,10 @@ def _install_file_picker() -> None:
         window = webview.windows[0] if webview.windows else None
         if window is None:
             return ""
+        if sys.platform == "darwin":
+            from desktop.file_dialog import pick_archive
+
+            return pick_archive()
         selected = window.create_file_dialog(
             webview.OPEN_DIALOG,
             allow_multiple=False,

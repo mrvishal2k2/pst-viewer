@@ -22,9 +22,12 @@ data/
 *.ost
 *.log
 !backend/tests/fixtures/*.pst
+!samples/*.pst
+!samples/*.ost
 HANDOFF.md
 .commandcode/
 .serena/
+.impeccable/
 
 # Local Remotion teaser. Source-available Remotion license; not part of this app.
 video/

@@ -643,3 +643,66 @@ def test_eml_export_refuses_to_silently_drop_unreadable_attachments():
     with pytest.raises(HTTPException) as failure:
         _render_eml(BrokenAttachment(), _record())
     assert failure.value.status_code == 422
+
+
+def test_eml_inline_cid_uses_multipart_related() -> None:
+    raw = export.build_eml(
+        _record(),
+        "Hello inline",
+        '<p>Hello <img src="cid:img1@example.com"></p>',
+        [
+            ("logo.png", "image/png", b"\x89PNG", "img1@example.com"),
+            ("report.txt", "text/plain", b"hello", ""),
+        ],
+    )
+    parsed = email.message_from_bytes(raw)
+    assert parsed.get_content_type() == "multipart/mixed"
+    related_parts = [p for p in parsed.walk() if p.get_content_type() == "multipart/related"]
+    assert len(related_parts) == 1
+    related_children = related_parts[0].get_payload()
+    assert len(related_children) == 2
+    assert related_children[0].get_content_type() == "text/html"
+    inline_part = related_children[1]
+    assert inline_part.get_content_disposition() == "inline"
+    assert inline_part["Content-ID"] == "<img1@example.com>"
+    top_attachments = [
+        p
+        for p in parsed.get_payload()
+        if p.get_content_disposition() == "attachment"
+    ]
+    assert [p.get_filename() for p in top_attachments] == ["report.txt"]
+
+
+def test_threads_and_messages_support_sort_orders(archive, client) -> None:
+    resp_newest = client.get("/api/threads?sort=newest")
+    resp_oldest = client.get("/api/threads?sort=oldest")
+    resp_largest = client.get("/api/threads?sort=largest")
+    assert resp_newest.status_code == 200
+    assert resp_oldest.status_code == 200
+    assert resp_largest.status_code == 200
+
+    newest_ids = [item["key"] for item in resp_newest.json()["items"]]
+    oldest_ids = [item["key"] for item in resp_oldest.json()["items"]]
+    assert newest_ids == list(reversed(oldest_ids))
+
+    msg_newest = client.get("/api/messages?kind=mail&sort=newest")
+    msg_oldest = client.get("/api/messages?kind=mail&sort=oldest")
+    msg_largest = client.get("/api/messages?kind=mail&sort=largest")
+    assert msg_newest.status_code == 200
+    assert msg_oldest.status_code == 200
+    assert msg_largest.status_code == 200
+
+    sizes = [item["size"] for item in msg_largest.json()["items"]]
+    assert sizes == sorted(sizes, reverse=True)
+    assert client.get("/api/threads?sort=invalid").status_code == 422
+
+
+def test_unknown_api_route_returns_404_not_spa_html() -> None:
+    from backend.app import main as app_main
+
+    client = TestClient(app_main.app, base_url="http://127.0.0.1:8000")
+    for path in ("/api", "/api/nonexistent-endpoint"):
+        resp = client.get(path)
+        assert resp.status_code == 404
+        assert resp.headers.get("content-type", "").startswith("application/json")
+        assert resp.json()["detail"].lower() == "not found"

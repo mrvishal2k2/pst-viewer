@@ -47,6 +47,15 @@ describe("AddressDetails", () => {
     render(<AddressDetails values={[]} />);
     expect(screen.getByText("undisclosed recipients")).toBeInTheDocument();
   });
+
+  it("reveals collapsed recipients on beforeprint and hides them again on afterprint", () => {
+    render(<AddressDetails values={addresses(8)} collapsedLimit={3} />);
+    expect(screen.queryByText("Person 8")).not.toBeInTheDocument();
+    fireEvent(window, new Event("beforeprint"));
+    expect(screen.getByText("Person 8")).toBeInTheDocument();
+    fireEvent(window, new Event("afterprint"));
+    expect(screen.queryByText("Person 8")).not.toBeInTheDocument();
+  });
 });
 
 describe("ExportDialog", () => {

@@ -1,29 +1,55 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MessageDetail } from "../types";
-import { useArchiveApi } from "../api";
+import { downloadFile, useArchiveApi } from "../api";
 import { displayName, emailOf } from "../lib/format";
 import { PdfDownload } from "./PdfDownload";
 import { AddressDetails } from "./Address";
 import { Avatar } from "./Avatar";
 import { Attachments } from "./Attachments";
-import { DownloadIcon, EyeIcon, MoreIcon, PaperclipIcon } from "./Icons";
+import { AlertIcon, DownloadIcon, EyeIcon, MoreIcon, PaperclipIcon } from "./Icons";
 
 interface Props {
   message: MessageDetail;
   expanded?: boolean;
   onToggle?: () => void;
   showHeader?: boolean;
+  showPdfTool?: boolean;
+  collapsible?: boolean;
+  onCollapse?: () => void;
+  darkPaper?: boolean;
 }
 
-export function MessageBody({ message, expanded = true, onToggle, showHeader = true }: Props) {
+export function MessageBody({
+  message,
+  expanded = true,
+  onToggle,
+  showHeader = true,
+  showPdfTool = true,
+  collapsible = false,
+  onCollapse,
+  darkPaper = false,
+}: Props) {
   const api = useArchiveApi();
   const [showQuoted, setShowQuoted] = useState(false);
   const [showImages, setShowImages] = useState(false);
+  const [toolError, setToolError] = useState<string | null>(null);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
   const articleRef = useRef<HTMLElement>(null);
 
+  useEffect(() => {
+    void message.id;
+    setShowQuoted(false);
+    setShowImages(false);
+    setToolError(null);
+    setZipError(null);
+  }, [message.id]);
+
   const blockedImages = useMemo(
-    () => (message.body_html.match(/data-remote-src=/g) ?? []).length,
-    [message.body_html],
+    () =>
+      (message.body_html.match(/data-remote-src=/g) ?? []).length +
+      (message.quoted_html.match(/data-remote-src=/g) ?? []).length,
+    [message.body_html, message.quoted_html],
   );
 
   const html = useMemo(() => {
@@ -53,6 +79,19 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
 
   const attachments = message.attachments.filter((item) => !item.inline);
   const hasQuoted = Boolean(message.quoted_html || message.quoted_text);
+
+  async function saveAllAttachments() {
+    if (zipBusy) return;
+    setZipBusy(true);
+    setZipError(null);
+    try {
+      await downloadFile(api.attachmentsZipUrl(message.id));
+    } catch (reason) {
+      setZipError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setZipBusy(false);
+    }
+  }
 
   if (!expanded && onToggle) {
     return (
@@ -85,7 +124,18 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
                     })
                   : ""}
               </span>
-              <PdfDownload url={api.messagePdfUrl(message.id)} className="message-tool">PDF</PdfDownload>
+              {showPdfTool ? (
+                <PdfDownload
+                  url={api.messagePdfUrl(message.id)}
+                  className="message-tool"
+                  ariaLabel="Save message as PDF"
+                  busyLabel="…"
+                  hideInlineError
+                  onError={setToolError}
+                >
+                  PDF
+                </PdfDownload>
+              ) : null}
               <a
                 className="message-tool"
                 href={api.emlUrl(message.id)}
@@ -95,6 +145,17 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
               >
                 <DownloadIcon size={14} />
               </a>
+              {collapsible && onCollapse ? (
+                <button
+                  type="button"
+                  className="message-tool message-tool-text"
+                  onClick={onCollapse}
+                  aria-label="Collapse message"
+                  title="Collapse message"
+                >
+                  Collapse
+                </button>
+              ) : null}
             </div>
             <div className="message-recipients">
               <AddressDetails
@@ -114,18 +175,18 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
         </header>
       ) : null}
 
-      {message.unavailable ? <p className="error-text" role="alert">This item could not be read from the archive. Try a complete copy or repair a copy with Outlook.</p> : null}
+      {toolError ? <p className="message-tool-error" role="alert">{toolError}</p> : null}
+
+      {message.unavailable ? (
+        <div className="message-alert" role="alert">
+          <AlertIcon size={15} />
+          <span>This item could not be read from the archive. Try a complete copy or repair a copy with Outlook.</span>
+        </div>
+      ) : null}
       {message.body_oversized ? (
         <div className="image-notice">
           <span>This message is very large; showing its plain-text body instead of full HTML.</span>
         </div>
-      ) : null}
-
-      {message.headers ? (
-        <details className="message-headers">
-          <summary>Message headers</summary>
-          <pre>{message.headers}</pre>
-        </details>
       ) : null}
 
       {blockedImages > 0 ? (
@@ -135,19 +196,29 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
             {blockedImages} remote image{blockedImages === 1 ? "" : "s"}{" "}
             {showImages ? "shown" : "blocked"}
           </span>
-          {showImages ? null : (
-            <button type="button" onClick={() => setShowImages(true)}>
-              Show images
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !showImages;
+              setShowImages(next);
+              if (next && !message.body_html.includes("data-remote-src=") && message.quoted_html.includes("data-remote-src=")) {
+                setShowQuoted(true);
+              }
+            }}
+          >
+            {showImages ? "Hide images" : "Show images"}
+          </button>
         </div>
       ) : null}
 
       {message.body_kind === "html" && html ? (
-        <div className="email-body" dangerouslySetInnerHTML={{ __html: html }} />
+        <div
+          className={`email-body${darkPaper ? " dark-paper" : ""}`}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
       ) : message.body_text ? (
         <pre className={`email-text ${message.body_kind === "rtf" ? "rtf" : ""}`}>{message.body_text}</pre>
-      ) : attachments.length ? null : (
+      ) : attachments.length || message.unavailable ? null : (
         <p className="email-empty">This item has no readable body.</p>
       )}
 
@@ -160,7 +231,7 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
           {showQuoted ? (
             quotedHtml ? (
               <div
-                className="email-body quoted"
+                className={`email-body quoted${darkPaper ? " dark-paper" : ""}`}
                 dangerouslySetInnerHTML={{ __html: quotedHtml }}
               />
             ) : (
@@ -176,13 +247,27 @@ export function MessageBody({ message, expanded = true, onToggle, showHeader = t
             <PaperclipIcon size={14} />
             {attachments.length} attachment{attachments.length === 1 ? "" : "s"}
             {attachments.length > 1 ? (
-              <a className="attachment-zip" href={api.attachmentsZipUrl(message.id)} download>
-                Save all
-              </a>
+              <button
+                type="button"
+                className="attachment-zip"
+                disabled={zipBusy}
+                aria-busy={zipBusy}
+                onClick={() => void saveAllAttachments()}
+              >
+                {zipBusy ? "Archiving…" : "Save all"}
+              </button>
             ) : null}
           </div>
+          {zipError ? <p className="message-tool-error" role="alert">{zipError}</p> : null}
           <Attachments messageId={message.id} attachments={attachments} />
         </div>
+      ) : null}
+
+      {message.headers ? (
+        <details className="message-headers">
+          <summary>Message headers</summary>
+          <pre>{message.headers}</pre>
+        </details>
       ) : null}
     </article>
   );

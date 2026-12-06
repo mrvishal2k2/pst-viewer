@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import importlib.util
+import json
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, BinaryIO, cast
+from typing import Annotated, BinaryIO, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
@@ -153,9 +156,16 @@ class OpenArchive(BaseModel):
 
 @router.post("/open")
 def open_pst(payload: OpenArchive, request: Request) -> dict:
-    if not payload.path.strip():
+    raw = payload.path.strip()
+    if not raw:
         raise HTTPException(status_code=422, detail="Enter the path to a .pst or .ost file.")
-    return session_action(lambda: archive_manager(request).open(Path(payload.path)))
+    candidate = Path(raw)
+    if not candidate.exists() and len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
+        unquoted = raw[1:-1].strip()
+        if not unquoted:
+            raise HTTPException(status_code=422, detail="Enter the path to a .pst or .ost file.")
+        candidate = Path(unquoted)
+    return session_action(lambda: archive_manager(request).open(candidate))
 
 
 @router.get("/archives")
@@ -190,14 +200,50 @@ def _pick_tkinter() -> str:
         root.destroy()
 
 
+def _has_macos_appkit() -> bool:
+    return importlib.util.find_spec("AppKit") is not None
+
+
+def _pick_macos_appkit() -> str:
+    repo_root = Path(__file__).resolve().parents[3]
+    result = subprocess.run(
+        [sys.executable, "-m", "backend.app.api.macos_picker"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            result.stderr.strip() or f"macOS file picker exited with status {result.returncode}"
+        )
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if not lines:
+        raise RuntimeError("macOS file picker returned no selection output")
+    payload = json.loads(lines[-1])
+    path = payload.get("path", "") if isinstance(payload, dict) else ""
+    return str(path).strip()
+
+
 def _pick_native_dialog() -> str:
     system = platform.system()
     if system == "Darwin":
+        if _has_macos_appkit():
+            return _pick_macos_appkit()
         script = 'POSIX path of (choose file with prompt "Open an Outlook .pst or .ost file")'
         result = subprocess.run(
-            ["osascript", "-e", script], capture_output=True, text=True, timeout=300
+            ["osascript", "-e", "activate", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=300,
         )
-    elif system == "Windows":
+        if result.returncode == 0:
+            return result.stdout.rstrip("\r\n").strip()
+        stderr = result.stderr.strip()
+        if "-128" in stderr or "user canceled" in stderr.lower():
+            return ""
+        raise RuntimeError(stderr or f"osascript exited with status {result.returncode}")
+    if system == "Windows":
         script = (
             "Add-Type -AssemblyName System.Windows.Forms;"
             "$dialog = New-Object System.Windows.Forms.OpenFileDialog;"
@@ -211,7 +257,13 @@ def _pick_native_dialog() -> str:
             text=True,
             timeout=300,
         )
-    else:
+        if result.returncode != 0:
+            raise RuntimeError(
+                result.stderr.strip() or f"PowerShell exited with status {result.returncode}"
+            )
+        return result.stdout.rstrip("\r\n").strip()
+
+    if shutil.which("zenity"):
         result = subprocess.run(
             [
                 "zenity",
@@ -223,19 +275,24 @@ def _pick_native_dialog() -> str:
             text=True,
             timeout=300,
         )
-        if result.returncode != 0 or not result.stdout.strip():
-            result = subprocess.run(
-                [
-                    "kdialog",
-                    "--getopenfilename",
-                    str(Path.home()),
-                    "*.pst *.ost|Outlook data file",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=300,
-            )
-    return result.stdout.strip() if result.returncode == 0 else ""
+    else:
+        result = subprocess.run(
+            [
+                "kdialog",
+                "--getopenfilename",
+                str(Path.home()),
+                "*.pst *.ost|Outlook data file",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    if result.returncode == 0:
+        return result.stdout.rstrip("\r\n").strip()
+    stderr = result.stderr.strip()
+    if result.returncode == 1 and not stderr:
+        return ""
+    raise RuntimeError(stderr or f"File dialog exited with status {result.returncode}")
 
 
 # The desktop shell installs a picker that runs on the GUI main thread. Tk cannot
@@ -252,7 +309,7 @@ def set_file_picker(picker: Callable[[], str]) -> None:
 def _available_picker() -> Callable[[], str] | None:
     if _desktop_picker is not None:
         return _desktop_picker
-    if platform.system() == "Darwin" and shutil.which("osascript"):
+    if platform.system() == "Darwin" and (_has_macos_appkit() or shutil.which("osascript")):
         return _pick_native_dialog
     if platform.system() == "Windows" and shutil.which("powershell"):
         return _pick_native_dialog
@@ -310,6 +367,7 @@ def threads(
     has_attachments: bool | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    sort: Literal["newest", "oldest", "largest"] = "newest",
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=5000)] = 200,
 ) -> dict:
@@ -321,6 +379,7 @@ def threads(
         has_attachments=_bool(has_attachments),
         date_from=_parse_date(date_from),
         date_to=_parse_date(date_to, end_of_day=True),
+        sort=sort,
     )
     total = len(items)
     message_total = sum(item["message_count"] for item in items)
@@ -357,6 +416,7 @@ def messages(
     has_attachments: bool | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    sort: Literal["newest", "oldest", "largest"] = "newest",
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=5000)] = 200,
 ) -> dict:
@@ -370,6 +430,7 @@ def messages(
         has_attachments=_bool(has_attachments),
         date_from=_parse_date(date_from),
         date_to=_parse_date(date_to, end_of_day=True),
+        sort=sort,
     )
     total = len(items)
     window = items[offset : offset + limit]

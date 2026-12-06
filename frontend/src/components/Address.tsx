@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { addressParts } from "../lib/format";
 
 /** Render "Name <email>" as a name plus its address, so neither is lost. */
@@ -61,8 +61,19 @@ export function AddressDetails({
   empty?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    const onBefore = () => setPrinting(true);
+    const onAfter = () => setPrinting(false);
+    window.addEventListener("beforeprint", onBefore);
+    window.addEventListener("afterprint", onAfter);
+    return () => {
+      window.removeEventListener("beforeprint", onBefore);
+      window.removeEventListener("afterprint", onAfter);
+    };
+  }, []);
   const canExpand = values.length > collapsedLimit;
-  const shown = expanded || !canExpand ? values : values.slice(0, collapsedLimit);
+  const shown = expanded || printing || !canExpand ? values : values.slice(0, collapsedLimit);
   const hidden = values.length - collapsedLimit;
 
   if (!values.length) {
