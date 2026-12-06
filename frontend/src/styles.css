@@ -53,6 +53,8 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
@@ -103,6 +105,7 @@ select {
 .preview-text {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
+  overscroll-behavior: contain;
 }
 
 .nav-row em,
@@ -134,12 +137,15 @@ p {
    content height stretches .main past the viewport and .reader-scroll never
    becomes scrollable (trackpad/wheel scrolling appears dead). */
 .app {
+  position: relative;
   display: grid;
   grid-template-columns: 268px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+  width: 100%;
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 .main {
@@ -157,6 +163,7 @@ p {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
   background: var(--sidebar);
   border-right: 1px solid var(--border);
 }
@@ -310,6 +317,7 @@ p {
 }
 
 .folder-tree {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -723,7 +731,9 @@ p {
 .workspace {
   flex: 1;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
+  overflow: hidden;
 }
 
 .splitter {
@@ -784,6 +794,7 @@ p {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   border-right: 1px solid var(--border);
   background: var(--panel);
 }
@@ -860,6 +871,7 @@ p {
 
 .thread-list,
 .item-list {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -880,6 +892,7 @@ p {
   margin: -1px;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
 }
@@ -899,6 +912,7 @@ p {
 }
 
 .thread-row {
+  position: relative;
   display: flex;
   gap: 11px;
   width: 100%;
@@ -1069,6 +1083,7 @@ p {
 }
 
 .item-row {
+  position: relative;
   display: flex;
   gap: 14px;
   width: 100%;
@@ -1161,6 +1176,7 @@ p {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background: var(--panel-alt);
 }
 
@@ -1227,6 +1243,7 @@ p {
 }
 
 .reader-scroll {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1874,6 +1891,7 @@ p {
 /* ------------------------------------------------------- calendar month view */
 
 .calendar {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -2962,6 +2980,7 @@ p {
   margin: 0;
   max-height: 220px;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 10px 12px 12px;
   color: var(--text-soft);
   font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
