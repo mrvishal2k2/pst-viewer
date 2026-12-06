@@ -47,8 +47,9 @@ git push origin v0.1.0
 ```
 
 The `Desktop builds` workflow builds macOS and Windows bundles, smoke-tests the
-packaged app against the fixture, checks the bundled notices, and creates a
-GitHub release with both zip files.
+packaged apps against the fixture, checks bundled notices, creates macOS
+(`.dmg`, `.zip`) and Windows (`.exe` installer, portable `.zip`) packages plus
+`SHA256SUMS.txt`, and publishes a GitHub release with all assets.
 
 ## 4. Signing
 
@@ -59,8 +60,7 @@ repository.
 
 ## 5. After release
 
-- Open the release page and verify both assets download.
-- Run the macOS bundle on a clean account (Gatekeeper) and the Windows zip on a
-  clean machine (SmartScreen). The unsigned warning is expected.
-- Publish the SHA-256 of each zip next to the release.
-- Keep `HANDOFF.md` and the private archive out of the public repository.
+- Open the release page and verify all assets download (`PST-Viewer-macos.dmg`, `PST-Viewer-macos.zip`, `PST-Viewer-windows-setup.exe`, `PST-Viewer-windows.zip`, and `SHA256SUMS.txt`).
+- Run the macOS bundle on a clean account (Gatekeeper) and the Windows installer/portable build on a clean machine (SmartScreen). The unsigned warning is expected until code signing is configured.
+- Verify checksums match `SHA256SUMS.txt`.
+- Keep `HANDOFF.md` and any private archives out of the public repository.

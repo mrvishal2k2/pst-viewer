@@ -4,8 +4,8 @@ The desktop build wraps the local web app in a native window with
 [pywebview](https://pywebview.flowrl.com/). The Python server still runs on
 loopback; the window simply points at it. No browser, no terminal, no upload.
 
-- macOS: a `PST Viewer.app` bundle (file associations for `.pst`/`.ost`).
-- Windows: a portable `PST Viewer` folder with `PST Viewer.exe`.
+- macOS: `PST Viewer.app` bundle (packaged as `.dmg` and `.zip` in releases), with `.pst`/`.ost` viewer associations.
+- Windows: portable `PST Viewer` folder (`PST Viewer.exe`, packaged as `.zip`) plus Inno Setup installer (`PST-Viewer-windows-setup.exe`).
 
 ## Build
 
@@ -28,7 +28,8 @@ Outputs:
 | Platform | Path |
 | --- | --- |
 | macOS | `dist/PST Viewer.app` |
-| Windows | `dist/PST Viewer/PST Viewer.exe` |
+| Windows (portable) | `dist/PST Viewer/PST Viewer.exe` & `dist/PST-Viewer-windows.zip` |
+| Windows (installer) | `dist/PST-Viewer-windows-setup.exe` (when Inno Setup 6 is installed) |
 
 ## Run
 
@@ -94,9 +95,10 @@ builds publicly.
 ## File associations
 
 The macOS `Info.plist` declares `.pst`/`.ost` as viewer types, so "Open With"
-works once the app is installed in `/Applications`. The Windows build is a
-portable folder and does not register associations; an installer (Inno Setup or
-WiX) is the next step for that.
+works once the app is installed in `/Applications`. On Windows, the Inno Setup
+installer ([installer_windows.iss](installer_windows.iss)) registers per-user
+`OpenWithProgids` for `.pst`/`.ost`; the portable `.zip` runs directly without
+writing registry entries.
 
 ## Notes and limits
 

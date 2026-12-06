@@ -1,16 +1,17 @@
 # PST Viewer
 
-A local-first, read-only viewer for Outlook `.pst` and `.ost` archives. It reads
-the file directly from disk, builds a searchable index in memory, and serves a
-Gmail-style web interface on loopback. The archive is never modified or uploaded;
-extracted text is cached locally, as described under
-[Privacy and security](#privacy-and-security).
+A free, open-source, offline viewer to open Microsoft Outlook `.pst` and `.ost`
+files on macOS, Windows, and Linux — without Outlook installed and without
+uploading anything. It reads the archive directly from disk, builds a searchable
+index in memory, and presents emails, conversation threads, calendar events,
+contacts, tasks, notes, and attachments in a clean local interface with local
+exports to PDF, EML, MBOX, ICS, VCF, and CSV.
 
 Open source under the **GNU AGPL-3.0-or-later**. See [License](#license).
 
-> **Status:** early preview. It has been used against a 415 MB, 1,136-item
-> archive; broader PST variants still need testing. Bugs and format edge cases
-> are expected.
+> **Status:** early preview. Used against a 415 MB, 1,136-item archive and
+> synthetic test suites; broader PST variants still need testing. Bugs and format
+> edge cases are expected.
 
 ---
 
@@ -52,6 +53,20 @@ ones ask you to upload the mailbox to a server. This project is the opposite:
 - **Headers** — a collapsible view of the original transport headers for
   troubleshooting and message verification.
 - **Keyboard** — `j`/`k` or arrows to move, `/` to search, `Escape` to close.
+
+---
+
+## Download (Desktop app)
+
+Prebuilt desktop releases for **macOS** and **Windows** (no Python, Node, or terminal required) are published on [GitHub Releases](https://github.com/mrvishal2k2/pst-viewer/releases/latest):
+
+- **macOS:** `PST-Viewer-macos.dmg` (drag-to-Applications disk image) or `PST-Viewer-macos.zip` (`PST Viewer.app` bundle)
+- **Windows:** `PST-Viewer-windows-setup.exe` (per-user installer, registers `.pst`/`.ost` "Open with") or `PST-Viewer-windows.zip` (portable `PST Viewer\PST Viewer.exe` folder)
+- **Checksums:** `SHA256SUMS.txt` is attached to every release to verify downloads.
+
+Preview builds are currently **unsigned**: on macOS, Control-click → **Open** on first launch; on Windows, choose **More info → Run anyway** if SmartScreen prompts (see [desktop/SIGNING.md](desktop/SIGNING.md)).
+
+Want to try it without opening a personal mailbox? Open any of the synthetic fixtures in [samples/](samples/README.md) (such as `samples/feature-showcase.pst`).
 
 ---
 
@@ -107,22 +122,22 @@ npm --prefix frontend run dev
 
 ## Desktop app
 
-A native-window build is available for macOS and Windows. It bundles Python, the
-parser, and the UI, so users do not need Python, Node, or a terminal.
+A native-window desktop app is built for macOS and Windows. It bundles Python,
+`libpff`, Noto PDF fonts, and the web UI so end users do not need Python,
+Node.js, or a terminal.
 
 ```bash
 ./desktop/build.sh                 # macOS: dist/PST Viewer.app
 ```
 
 ```powershell
-.\desktop\build_windows.ps1        # Windows: dist\PST Viewer\PST Viewer.exe
+.\desktop\build_windows.ps1        # Windows: dist\PST Viewer\PST Viewer.exe, .zip, and Setup .exe (with Inno Setup 6)
 ```
 
-The macOS bundle declares `.pst`/`.ost` viewer types, so "Open With" works. The
-Windows build is a portable folder. Both are **unsigned** by default; see
-[desktop/SIGNING.md](desktop/SIGNING.md) for code signing, notarization, and the
-required certificates. Packaging details, headless smoke tests, and the data
-directory are in [desktop/README.md](desktop/README.md).
+- **macOS:** packages `PST Viewer.app` (and CI produces `PST-Viewer-macos.dmg` and `PST-Viewer-macos.zip`) with `.pst`/`.ost` viewer associations.
+- **Windows:** builds the portable `dist\PST Viewer\` folder (`PST-Viewer-windows.zip`) and Inno Setup per-user installer (`PST-Viewer-windows-setup.exe`, [installer_windows.iss](desktop/installer_windows.iss)).
+
+All builds are **unsigned** by default; see [desktop/SIGNING.md](desktop/SIGNING.md) for code signing, notarization, and certificates. Packaging details, headless smoke tests, and application data locations are in [desktop/README.md](desktop/README.md).
 
 ## Configuration
 
