@@ -1,5 +1,5 @@
 # Build the web UI
-FROM node:20-slim AS ui
+FROM node:22-slim AS ui
 WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci

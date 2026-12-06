@@ -86,7 +86,7 @@ no user accounts and is designed for one local user.
 
 ## Quick start (from source)
 
-Requirements: Python 3.12 or 3.13, Node.js 20+ and npm. `libpff-python` ships
+Requirements: Python 3.12 or 3.13, Node.js 22+ and npm. `libpff-python` ships
 prebuilt wheels for macOS, Windows, and Linux; a C compiler is only needed on
 platforms without a wheel.
 

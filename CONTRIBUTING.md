@@ -15,7 +15,7 @@ more valuable than large refactors.
 
 ## Development setup
 
-Requirements: Python 3.12+, Node.js 20+. `libpff-python` ships wheels for macOS,
+Requirements: Python 3.12+, Node.js 22+. `libpff-python` ships wheels for macOS,
 Windows, and Linux; a C compiler is only needed on platforms without one.
 
 ```bash
