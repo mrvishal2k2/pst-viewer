@@ -1,8 +1,8 @@
 fastapi==0.165.1
 uvicorn==0.55.0
 bleach==6.4.0
-nh3==0.3.7
-lxml==6.1.3
+nh3==0.3.8
+lxml==6.2.1
 tinycss2==1.5.1
 beautifulsoup4==4.15.0
 libpff-python==20261030
