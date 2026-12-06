@@ -885,9 +885,13 @@ class PstArchive:
         if text:
             return "text", "", text
 
-        rtf = ""
+        rtf: str | bytes = ""
         try:
-            rtf = as_text(attribute(message, "rtf_body", ""))
+            raw_rtf = attribute(message, "rtf_body", b"")
+            if isinstance(raw_rtf, (bytes, bytearray)):
+                rtf = bytes(raw_rtf).rstrip(b"\x00")
+            elif isinstance(raw_rtf, str):
+                rtf = raw_rtf.rstrip("\x00")
         except Exception:
             rtf = ""
         if rtf:

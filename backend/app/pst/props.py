@@ -35,7 +35,8 @@ def as_text(value: Any) -> str:
         return value.decode("utf-16-le", errors="replace").lstrip("\ufeff").rstrip("\x00")
     if value.startswith(b"\xfe\xff"):
         return value.decode("utf-16-be", errors="replace").lstrip("\ufeff").rstrip("\x00")
-    head = value[:200]
+    trimmed = value.rstrip(b"\x00")
+    head = trimmed[:200]
     if b"\x00" in head:
         # NUL-heavy payloads are UTF-16; decide the byte order from the NUL positions.
         odd_nuls = head[1::2].count(0)
@@ -44,10 +45,10 @@ def as_text(value: Any) -> str:
         return value.decode(encoding, errors="replace").rstrip("\x00")
     for encoding in ("utf-8", "cp1252", "latin-1"):
         try:
-            return value.decode(encoding)
+            return trimmed.decode(encoding)
         except UnicodeDecodeError:
             continue
-    return value.decode("utf-8", errors="replace")
+    return trimmed.decode("utf-8", errors="replace")
 
 
 def _property_id(entry: Any) -> int | None:

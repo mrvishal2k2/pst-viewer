@@ -32,6 +32,7 @@ export function MessageBody({
   const api = useArchiveApi();
   const [showQuoted, setShowQuoted] = useState(false);
   const [showImages, setShowImages] = useState(false);
+  const [showHeaders, setShowHeaders] = useState(false);
   const [toolError, setToolError] = useState<string | null>(null);
   const [zipBusy, setZipBusy] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
@@ -41,6 +42,7 @@ export function MessageBody({
     void message.id;
     setShowQuoted(false);
     setShowImages(false);
+    setShowHeaders(false);
     setToolError(null);
     setZipError(null);
   }, [message.id]);
@@ -145,6 +147,18 @@ export function MessageBody({
               >
                 <DownloadIcon size={14} />
               </a>
+              {message.headers ? (
+                <button
+                  type="button"
+                  className={`message-tool message-tool-text${showHeaders ? " active" : ""}`}
+                  aria-expanded={showHeaders}
+                  aria-controls={`message-headers-${message.id}`}
+                  onClick={() => setShowHeaders((value) => !value)}
+                  title={showHeaders ? "Hide raw message headers" : "Show raw message headers"}
+                >
+                  Headers
+                </button>
+              ) : null}
               {collapsible && onCollapse ? (
                 <button
                   type="button"
@@ -176,6 +190,27 @@ export function MessageBody({
       ) : null}
 
       {toolError ? <p className="message-tool-error" role="alert">{toolError}</p> : null}
+
+      {showHeader && showHeaders && message.headers ? (
+        <section
+          id={`message-headers-${message.id}`}
+          className="message-headers"
+          aria-label="Message headers"
+        >
+          <div className="message-headers-head">
+            <span>Message headers</span>
+            <button
+              type="button"
+              className="message-headers-close"
+              onClick={() => setShowHeaders(false)}
+              aria-label="Hide message headers"
+            >
+              Hide
+            </button>
+          </div>
+          <pre>{message.headers}</pre>
+        </section>
+      ) : null}
 
       {message.unavailable ? (
         <div className="message-alert" role="alert">
@@ -261,13 +296,6 @@ export function MessageBody({
           {zipError ? <p className="message-tool-error" role="alert">{zipError}</p> : null}
           <Attachments messageId={message.id} attachments={attachments} />
         </div>
-      ) : null}
-
-      {message.headers ? (
-        <details className="message-headers">
-          <summary>Message headers</summary>
-          <pre>{message.headers}</pre>
-        </details>
       ) : null}
     </article>
   );

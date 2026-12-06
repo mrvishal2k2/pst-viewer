@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
 """Generate deterministic synthetic .pst and .ost sample archives for PST Viewer.
 
-Writes three self-contained Unicode MS-PST (wVer=23) archives under ``samples/``
+Writes four self-contained Unicode MS-PST (wVer=23) archives under ``samples/``
 containing 100% synthetic data across mail, threads, attachments (inline CID,
-PNG, PDF, CSV, JSON, TXT), calendar (timed, all-day, recurring), contacts,
-tasks, notes, NDB_CRYPT_PERMUTE encoding (.ost), and legacy password metadata.
+remote images, PNG, PDF, CSV, JSON, TXT, LOG, MD, SVG, ZIP, EML, DOCX, XLSX,
+PPTX), RTF/plain/HTML bodies, calendar (timed, all-day, daily/weekdays/weekly/
+yearly recurring), contacts, tasks, notes, NDB_CRYPT_PERMUTE encoding (.ost),
+and legacy password metadata.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import struct
 import uuid
+import zipfile
 import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES_DIR = ROOT / "samples"
@@ -163,6 +168,253 @@ def make_pdf(title: str, lines: list[str]) -> bytes:
     return bytes(buf)
 
 
+def compress_rtf_lzfu(raw: bytes) -> bytes:
+    """Encode raw RTF bytes in MS-OXRTFCP LZFu format with literal runs."""
+    out = bytearray()
+    idx = 0
+    while idx < len(raw):
+        chunk = raw[idx : idx + 8]
+        if len(chunk) == 8:
+            out.append(0x00)
+            out.extend(chunk)
+        else:
+            out.append(1 << len(chunk))
+            out.extend(chunk)
+            write_pos = (207 + len(raw)) % 4096
+            out.extend(struct.pack(">H", write_pos << 4))
+        idx += 8
+    if len(raw) % 8 == 0:
+        write_pos = (207 + len(raw)) % 4096
+        out.append(0x01)
+        out.extend(struct.pack(">H", write_pos << 4))
+    comp = bytes(out)
+    return struct.pack("<IIII", len(comp) + 12, len(raw), 0x75465A4C, pst_crc(comp)) + comp
+
+
+def make_zip(files: dict[str, bytes | str]) -> bytes:
+    """Build a deterministic ZIP_DEFLATED archive from sorted filenames."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in sorted(files):
+            payload = files[name]
+            raw = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
+            info = zipfile.ZipInfo(filename=name, date_time=(2026, 12, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, raw)
+    return buf.getvalue()
+
+
+def make_docx(paragraphs: list[str]) -> bytes:
+    """Create a minimal deterministic OOXML .docx supporting paragraphs, tabs, and breaks."""
+    para_xml: list[str] = []
+    for text in paragraphs:
+        runs: list[str] = []
+        current: list[str] = []
+        for ch in text:
+            if ch in ("\t", "\n"):
+                if current:
+                    runs.append(
+                        f'<w:r><w:t xml:space="preserve">{xml_escape("".join(current))}</w:t></w:r>'
+                    )
+                    current = []
+                runs.append("<w:r><w:tab/></w:r>" if ch == "\t" else "<w:r><w:br/></w:r>")
+            else:
+                current.append(ch)
+        if current:
+            runs.append(
+                f'<w:r><w:t xml:space="preserve">{xml_escape("".join(current))}</w:t></w:r>'
+            )
+        para_xml.append(f"<w:p>{''.join(runs)}</w:p>")
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{''.join(para_xml)}<w:sectPr/></w:body></w:document>"
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    return make_zip(
+        {
+            "[Content_Types].xml": content_types,
+            "_rels/.rels": rels,
+            "word/document.xml": document_xml,
+        }
+    )
+
+
+def _xlsx_col_name(index: int) -> str:
+    letters = ""
+    n = index
+    while n >= 0:
+        letters = chr(65 + (n % 26)) + letters
+        n = n // 26 - 1
+    return letters
+
+
+def make_xlsx(sheets: list[list[list[str | int | float]]]) -> bytes:
+    """Create a minimal deterministic multi-sheet OOXML .xlsx workbook."""
+    shared_strings: list[str] = []
+    shared_index: dict[str, int] = {}
+
+    def intern(value: str) -> int:
+        if value not in shared_index:
+            shared_index[value] = len(shared_strings)
+            shared_strings.append(value)
+        return shared_index[value]
+
+    files: dict[str, bytes | str] = {}
+    sheet_entries: list[str] = []
+    sheet_rels: list[str] = []
+    sheet_overrides: list[str] = []
+
+    for s_idx, rows in enumerate(sheets, start=1):
+        row_xml: list[str] = []
+        for r_idx, row in enumerate(rows, start=1):
+            cells_xml: list[str] = []
+            for c_idx, cell_val in enumerate(row):
+                ref = f"{_xlsx_col_name(c_idx)}{r_idx}"
+                if isinstance(cell_val, (int, float)) and not isinstance(cell_val, bool):
+                    cells_xml.append(f'<c r="{ref}"><v>{cell_val}</v></c>')
+                else:
+                    idx = intern(str(cell_val))
+                    cells_xml.append(f'<c r="{ref}" t="s"><v>{idx}</v></c>')
+            row_xml.append(f'<row r="{r_idx}">{"".join(cells_xml)}</row>')
+        files[f"xl/worksheets/sheet{s_idx}.xml"] = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            f"<sheetData>{''.join(row_xml)}</sheetData></worksheet>"
+        )
+        sheet_entries.append(
+            f'<sheet name="Sheet{s_idx}" sheetId="{s_idx}" r:id="rId{s_idx}"/>'
+        )
+        sheet_rels.append(
+            f'<Relationship Id="rId{s_idx}" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+            f'Target="worksheets/sheet{s_idx}.xml"/>'
+        )
+        sheet_overrides.append(
+            f'<Override PartName="/xl/worksheets/sheet{s_idx}.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        )
+
+    si_xml = "".join(f"<si><t>{xml_escape(s)}</t></si>" for s in shared_strings)
+    files["xl/sharedStrings.xml"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{len(shared_strings)}" uniqueCount="{len(shared_strings)}">'
+        f"{si_xml}</sst>"
+    )
+    files["xl/workbook.xml"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        f"<sheets>{''.join(sheet_entries)}</sheets></workbook>"
+    )
+    files["xl/_rels/workbook.xml.rels"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f"{''.join(sheet_rels)}"
+        f'<Relationship Id="rId{len(sheets) + 1}" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" '
+        'Target="sharedStrings.xml"/>'
+        "</Relationships>"
+    )
+    files["_rels/.rels"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+    files["[Content_Types].xml"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/sharedStrings.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+        f"{''.join(sheet_overrides)}</Types>"
+    )
+    return make_zip(files)
+
+
+def make_pptx(slides: list[list[str]]) -> bytes:
+    """Create a minimal deterministic multi-slide OOXML .pptx deck."""
+    files: dict[str, bytes | str] = {}
+    slide_ids: list[str] = []
+    slide_rels: list[str] = []
+    slide_overrides: list[str] = []
+
+    for idx, lines in enumerate(slides, start=1):
+        paras = "".join(
+            f"<a:p><a:r><a:t>{xml_escape(line)}</a:t></a:r></a:p>" for line in lines
+        )
+        files[f"ppt/slides/slide{idx}.xml"] = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            "<p:cSld><p:spTree><p:sp><p:txBody>"
+            f"{paras}"
+            "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>"
+        )
+        slide_ids.append(f'<p:sldId id="{255 + idx}" r:id="rId{idx}"/>')
+        slide_rels.append(
+            f'<Relationship Id="rId{idx}" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" '
+            f'Target="slides/slide{idx}.xml"/>'
+        )
+        slide_overrides.append(
+            f'<Override PartName="/ppt/slides/slide{idx}.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'
+        )
+
+    files["ppt/presentation.xml"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        f"<p:sldIdLst>{''.join(slide_ids)}</p:sldIdLst></p:presentation>"
+    )
+    files["ppt/_rels/presentation.xml.rels"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f"{''.join(slide_rels)}</Relationships>"
+    )
+    files["_rels/.rels"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="ppt/presentation.xml"/>'
+        "</Relationships>"
+    )
+    files["[Content_Types].xml"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/ppt/presentation.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+        f"{''.join(slide_overrides)}</Types>"
+    )
+    return make_zip(files)
+
+
 def build_hn(b_client_sig: int, allocations: list[bytes], hid_user_root: int) -> bytes:
     """Build a single-block Heap-on-Node (HN)."""
     header = bytearray(12)
@@ -183,7 +435,9 @@ def build_hn(b_client_sig: int, allocations: list[bytes], hid_user_root: int) ->
     hnpm = bytearray(4 + 2 * len(offsets))
     struct.pack_into("<HH", hnpm, 0, len(allocations), 0)
     struct.pack_into(f"<{len(offsets)}H", hnpm, 4, *offsets)
-    return bytes(header) + bytes(payload) + bytes(hnpm)
+    result = bytes(header) + bytes(payload) + bytes(hnpm)
+    assert len(result) <= 8176, f"Single-block HN exceeded 8176 bytes ({len(result)})"
+    return result
 
 
 def hid_for(index: int) -> int:
@@ -206,12 +460,15 @@ def build_bth(allocations: list[bytes], cb_key: int, cb_ent: int, entries: list[
     return hid_header
 
 
-def build_pc(props: list[tuple[int, int, bytes | int]], subnodes: dict[int, bytes] | None = None) -> tuple[bytes, dict[int, bytes]]:
+def build_pc(
+    props: list[tuple[int, int, bytes | int]], subnodes: dict[int, Any] | None = None
+) -> tuple[bytes, dict[int, Any]]:
     """Build a Property Context HN block and any large-value subnodes."""
     allocations: list[bytes] = []
     bth_entries: list[tuple[bytes, bytes]] = []
-    extra_subnodes: dict[int, bytes] = dict(subnodes or {})
+    extra_subnodes: dict[int, Any] = dict(subnodes or {})
     next_sub_idx = 0x100
+    inline_bytes = 12
 
     for prop_id, prop_type, value in props:
         if prop_type == PT_LONG:
@@ -230,9 +487,10 @@ def build_pc(props: list[tuple[int, int, bytes | int]], subnodes: dict[int, byte
             raw = value if isinstance(value, (bytes, bytearray)) else str(value).encode("utf-16-le")
             if len(raw) == 0:
                 hnid = 0
-            elif len(raw) <= 3500:
+            elif len(raw) <= 3500 and inline_bytes + len(raw) <= 6000:
                 hnid = hid_for(len(allocations))
                 allocations.append(bytes(raw))
+                inline_bytes += len(raw)
             else:
                 sub_nid = (next_sub_idx << 5) | 0x1F
                 next_sub_idx += 1
@@ -424,15 +682,21 @@ class PstWriter:
         )
         return self.add_block(xblock, internal=True)
 
-    def add_subnodes(self, subnodes: dict[int, bytes]) -> int:
+    def add_subnodes(self, subnodes: dict[int, Any]) -> int:
         if not subnodes:
             return 0
         items = sorted(subnodes.items())
         # Keep single-level SLBLOCK (up to 340 entries, more than enough for samples)
         entries_bytes = bytearray()
-        for snid, sdata in items:
-            sbid = self.add_block(sdata, internal=False)
-            entries_bytes.extend(struct.pack("<QQQ", snid, sbid, 0))
+        for snid, value in items:
+            if isinstance(value, tuple):
+                sdata, child_sub = value
+                sbid = self.add_block(sdata, internal=False)
+                sbid_sub = self.add_subnodes(child_sub) if child_sub else 0
+            else:
+                sbid = self.add_block(value, internal=False)
+                sbid_sub = 0
+            entries_bytes.extend(struct.pack("<QQQ", snid, sbid, sbid_sub))
         slblock = struct.pack("<BBHI", 0x02, 0x00, len(items), 0) + bytes(entries_bytes)
         return self.add_block(slblock, internal=True)
 
@@ -442,7 +706,7 @@ class PstWriter:
         data: bytes,
         *,
         nid_parent: int = 0,
-        subnodes: dict[int, bytes] | None = None,
+        subnodes: dict[int, Any] | None = None,
     ) -> None:
         bid_data = self.add_block(data, internal=False) if data else 0
         bid_sub = self.add_subnodes(subnodes) if subnodes else 0
@@ -660,6 +924,9 @@ class ItemSpec:
     importance: int = 1  # 0=low, 1=normal, 2=high
     body_html: str = ""
     body_text: str = ""
+    body_rtf: bytes | str = b""
+    extra_headers: list[str] = field(default_factory=list)
+    conversation_topic: str = ""
     internet_message_id: str = ""
     in_reply_to: str = ""
     references: str = ""
@@ -735,6 +1002,7 @@ def _format_rfc2822_headers(item: ItemSpec) -> str:
         lines.append(f"In-Reply-To: <{item.in_reply_to}>")
     if item.references:
         lines.append(f"References: {item.references}")
+    lines.extend(item.extra_headers)
     return "\r\n".join(lines) + ("\r\n" if lines else "")
 
 
@@ -804,10 +1072,18 @@ def build_pst(
         if item.attachments:
             flags |= 0x0010  # MSGFLAG_HASATTACH
 
-        headers = _format_rfc2822_headers(item)
+        is_mail_item = item.message_class.startswith(("IPM.Note", "IPM.Schedule.Meeting"))
+        is_draft = item.folder_path.strip("/").split("/")[-1].casefold() == "drafts"
+        headers = _format_rfc2822_headers(item) if (is_mail_item and not is_draft) else ""
+        rtf_raw = (
+            item.body_rtf.encode("latin-1")
+            if isinstance(item.body_rtf, str)
+            else bytes(item.body_rtf)
+        )
         size_estimate = (
             len(item.body_html.encode("utf-8"))
             + len(item.body_text.encode("utf-8"))
+            + len(rtf_raw)
             + sum(len(att.data) for att in item.attachments)
             + 512
         )
@@ -816,7 +1092,7 @@ def build_pst(
             (0x0017, PT_LONG, item.importance),
             (0x001A, PT_UNICODE, item.message_class),
             (0x0037, PT_UNICODE, item.subject),
-            (0x0070, PT_UNICODE, item.subject),
+            (0x0070, PT_UNICODE, item.conversation_topic or item.subject),
             (0x0E07, PT_LONG, flags),
             (0x0E08, PT_LONG, size_estimate),
         ]
@@ -844,6 +1120,8 @@ def build_pst(
             props.append((0x1000, PT_UNICODE, item.body_text))
         if item.body_html:
             props.append((0x1013, PT_BINARY, item.body_html.encode("utf-8")))
+        if rtf_raw:
+            props.append((0x1009, PT_BINARY, compress_rtf_lzfu(rtf_raw)))
 
         # Appointment / meeting props
         if item.message_class.startswith(("IPM.Appointment", "IPM.Schedule.Meeting")):
@@ -902,7 +1180,7 @@ def build_pst(
             if item.contact_manager:
                 props.append((0x3A4E, PT_UNICODE, item.contact_manager))
 
-        subnodes: dict[int, bytes] = {}
+        subnodes: dict[int, Any] = {}
         if item.recipients:
             recip_rows = [
                 (
@@ -948,17 +1226,7 @@ def build_pst(
                 if att.content_id:
                     att_props.append((0x3712, PT_UNICODE, att.content_id))
                 att_pc, att_sub = build_pc(att_props)
-                subnodes[att_nid] = att_pc
-                for sub_id, sub_blob in att_sub.items():
-                    # Remap large binary attachment subnode to unique subnode NID
-                    unique_sub = ((0x800 + idx) << 5) | 0x1F
-                    if sub_id != unique_sub:
-                        # If attachment data > 3500 bytes, patch the NID reference inside att_pc
-                        att_pc = att_pc.replace(
-                            struct.pack("<I", sub_id), struct.pack("<I", unique_sub), 1
-                        )
-                        subnodes[att_nid] = att_pc
-                    subnodes[unique_sub] = sub_blob
+                subnodes[att_nid] = (att_pc, att_sub) if att_sub else att_pc
 
                 att_rows.append(
                     (
@@ -1583,12 +1851,868 @@ def _offline_cache_ost() -> bytes:
     )
 
 
+def _feature_showcase() -> bytes:
+    """All-in-one showcase PST exercising every viewer capability across 41 items."""
+    logo_png = make_png(32, 32, (29, 78, 216), (255, 255, 255))
+    arch_png = make_png(72, 48, (15, 118, 110), (204, 251, 241))
+    receipt_png = make_png(48, 64, (71, 85, 105), (241, 245, 249))
+    summary_pdf = make_pdf(
+        "Feature Showcase Quarterly Summary",
+        [
+            "Archive: feature-showcase.pst (100% synthetic sample)",
+            "Scope: Threads, HTML/RTF/Plain bodies, Office previews, CID & remote images.",
+            "Status: Verified for search, filters, PDF reading copy, EML/MBOX/ICS/VCF export.",
+        ],
+    )
+    benchmarks_csv = (
+        b"service,region,p50_ms,p99_ms,status\n"
+        b"pst-indexer,local,14,48,healthy\n"
+        b"office-preview,local,9,32,healthy\n"
+        b"pdf-exporter,local,85,195,healthy\n"
+    )
+    flags_json = (
+        b'{\n  "version": "2026.12",\n  "sample": "feature-showcase",\n'
+        b'  "capabilities": ["threads", "cid-images", "remote-image-block", "office-preview", "rtf", "recurrence", "exports"]\n}\n'
+    )
+    checklist_md = (
+        b"# Zero-Downtime Cutover Checklist\n\n"
+        b"- [x] Verify staging blue/green replication lag < 50ms\n"
+        b"- [x] Validate read-only archive index parity\n"
+        b"- [ ] Confirm production DNS TTL lowered to 60s\n"
+    )
+    guide_docx = make_docx(
+        [
+            "PST Viewer Onboarding Guide",
+            "Section 1\tOpening Archives\nUse Open file -> Browse to inspect .pst and .ost archives locally.",
+            "Section 2\tTesting Previews & Exports\nClick attachment names to preview DOCX, XLSX, PPTX, PDF, CSV, JSON, and PNG files.",
+        ]
+    )
+    metrics_xlsx = make_xlsx(
+        [
+            [
+                ["Region", "Requests_per_sec", "P95_ms", "Owner"],
+                ["us-east", 1420, 22, "Nora Lindqvist"],
+                ["eu-west", 980, 27, "Marcus Reed"],
+                ["ap-south", 640, 34, "Priya Sharma"],
+            ],
+            [
+                ["Feature", "Coverage", "Verified"],
+                ["Mail & Threads", 100, "Yes"],
+                ["Calendar Recurrence", 100, "Yes"],
+                ["Office Previews", 100, "Yes"],
+            ],
+        ]
+    )
+    roadmap_pptx = make_pptx(
+        [
+            ["2026 Product Roadmap", "Local-first PST & OST analysis without uploads"],
+            ["Phase 1: Core Reader", "Threaded mail, sanitized HTML, RTF fallback, CID images"],
+            ["Phase 2: Workflows & Exports", "Calendar recurrence, contacts, tasks, notes, PDF/EML/MBOX/ICS/VCF"],
+        ]
+    )
+    topology_svg = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48">'
+        b'<rect width="180" height="48" rx="6" fill="#0f172a"/>'
+        b'<text x="14" y="29" fill="#e2e8f0" font-family="sans-serif" font-size="13">'
+        b"Local Loopback Boundary</text></svg>"
+    )
+    sample_eml = (
+        b"From: Monitor Bot <alerts@example.test>\r\n"
+        b"To: On-Call SRE <sre@example.test>\r\n"
+        b"Subject: Embedded Alert Sample\r\n"
+        b"Date: Thu, 04 Dec 2026 14:45:00 +0000\r\n"
+        b"Message-ID: <embedded-alert@example.test>\r\n"
+        b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+        b"Synthetic .eml attachment demonstrating download-only message files.\r\n"
+    )
+    bundle_zip = make_zip(
+        {
+            "MANIFEST.txt": "feature-showcase synthetic release bundle\n",
+            "docs/notes.md": "# Release Notes\nAll sample checks green.\n",
+        }
+    )
+    unicode_txt = (
+        "Q4 Résumé \u2013 概要\n"
+        "Unicode attachment filename and UTF-8 text preview verification.\n"
+    ).encode()
+    trace_lines = [
+        f"2026-12-03T20:{idx // 60:02d}:{idx % 60:02d}Z INFO worker-{idx % 4} "
+        f"processed synthetic batch #{idx:04d} latency_ms={12 + (idx % 17)} status=OK\n"
+        for idx in range(180)
+    ]
+    diagnostic_log = "".join(trace_lines).encode("utf-8")
+
+    items = [
+        # --- Thread 1 (4 msgs): cross-folder References, subject change, .gmail_quote + Outlook quote, headers ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Zero-Downtime Migration Plan",
+            sender_name="Nora Lindqvist",
+            sender_email="nora.lindqvist@example.test",
+            recipients=[
+                RecipientSpec("Platform Engineering", "platform-eng@example.test", 1),
+                RecipientSpec("Release Managers", "release-mgrs@example.test", 2),
+            ],
+            sent_at=datetime(2026, 12, 1, 9, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 1, 9, 0, tzinfo=UTC),
+            is_read=False,
+            importance=2,
+            internet_message_id="mig-1@example.test",
+            extra_headers=[
+                "Received: from mx1.example.test ([192.0.2.10]) by mail.example.test with ESMTP id mig-001; Tue, 01 Dec 2026 09:00:00 +0000",
+                "Authentication-Results: mail.example.test; spf=pass; dkim=pass; dmarc=pass",
+                "MIME-Version: 1.0",
+                "X-Mailer: ExampleMail 4.2",
+            ],
+            body_html=(
+                "<h2>Zero-Downtime Migration Plan</h2>"
+                "<p>Please review the zero-downtime migration phases before Friday's freeze:</p>"
+                "<ul><li>Phase A: Dual-write shadow index verification</li>"
+                "<li>Phase B: Read-replica traffic shift</li></ul>"
+                '<table border="1" cellpadding="4"><tr><th>Stage</th><th>Target</th></tr>'
+                "<tr><td>Canary</td><td>10%</td></tr><tr><td>Rollout</td><td>100%</td></tr></table>"
+            ),
+            body_text=(
+                "Zero-Downtime Migration Plan\n\n"
+                "Please review the zero-downtime migration phases before Friday's freeze:\n"
+                "- Phase A: Dual-write shadow index verification\n"
+                "- Phase B: Read-replica traffic shift"
+            ),
+        ),
+        ItemSpec(
+            folder_path="Sent Items",
+            subject="Re: Zero-Downtime Migration Plan",
+            sender_name="Marcus Reed",
+            sender_email="marcus.reed@example.test",
+            recipients=[
+                RecipientSpec("Nora Lindqvist", "nora.lindqvist@example.test", 1),
+                RecipientSpec("Release Managers", "release-mgrs@example.test", 2),
+            ],
+            sent_at=datetime(2026, 12, 1, 11, 20, tzinfo=UTC),
+            received_at=datetime(2026, 12, 1, 11, 20, tzinfo=UTC),
+            is_read=True,
+            importance=1,
+            internet_message_id="mig-2@example.test",
+            in_reply_to="mig-1@example.test",
+            references="<mig-1@example.test>",
+            body_html=(
+                "<p>Blue/green database switchover dry-run passed in staging with zero packet loss.</p>"
+                '<div class="gmail_quote">'
+                "<div>On Tue, Dec 1, 2026 at 9:00 AM Nora Lindqvist &lt;nora.lindqvist@example.test&gt; wrote:</div>"
+                '<blockquote class="gmail_quote">Please review the zero-downtime migration phases before Friday\'s freeze.</blockquote>'
+                "</div>"
+            ),
+            body_text=(
+                "Blue/green database switchover dry-run passed in staging with zero packet loss.\n\n"
+                "On Tue, Dec 1, 2026 at 9:00 AM Nora Lindqvist wrote:\n"
+                "> Please review the zero-downtime migration phases before Friday's freeze."
+            ),
+        ),
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Re: Zero-Downtime Migration Plan — Approved",
+            conversation_topic="Zero-Downtime Migration Plan — Approved",
+            sender_name="Kenji Sato",
+            sender_email="kenji.sato@example.test",
+            recipients=[
+                RecipientSpec("Nora Lindqvist", "nora.lindqvist@example.test", 1),
+                RecipientSpec("Marcus Reed", "marcus.reed@example.test", 1),
+            ],
+            sent_at=datetime(2026, 12, 2, 14, 10, tzinfo=UTC),
+            received_at=datetime(2026, 12, 2, 14, 10, tzinfo=UTC),
+            is_read=True,
+            importance=1,
+            internet_message_id="mig-3@example.test",
+            in_reply_to="mig-2@example.test",
+            references="<mig-1@example.test> <mig-2@example.test>",
+            body_html=(
+                "<p>Architecture Review Board approved the cutover window for Saturday 02:00 UTC.</p>"
+                "<hr><div><b>From:</b> Marcus Reed<br><b>Sent:</b> Dec 1, 2026 11:20 AM<br>"
+                "<p>Blue/green database switchover dry-run passed in staging with zero packet loss.</p></div>"
+            ),
+            body_text=(
+                "Architecture Review Board approved the cutover window for Saturday 02:00 UTC.\n\n"
+                "From: Marcus Reed\nSent: Dec 1, 2026 11:20 AM\n"
+                "Blue/green database switchover dry-run passed in staging with zero packet loss."
+            ),
+        ),
+        ItemSpec(
+            folder_path="Projects/2026 Rollout/Engineering",
+            subject="Re: Zero-Downtime Migration Plan — Approved",
+            conversation_topic="Zero-Downtime Migration Plan — Approved",
+            sender_name="Nora Lindqvist",
+            sender_email="nora.lindqvist@example.test",
+            recipients=[
+                RecipientSpec("Platform Engineering", "platform-eng@example.test", 1),
+                RecipientSpec("Kenji Sato", "kenji.sato@example.test", 2),
+            ],
+            sent_at=datetime(2026, 12, 3, 16, 45, tzinfo=UTC),
+            received_at=datetime(2026, 12, 3, 16, 45, tzinfo=UTC),
+            is_read=False,
+            importance=2,
+            internet_message_id="mig-4@example.test",
+            in_reply_to="mig-3@example.test",
+            references="<mig-1@example.test> <mig-2@example.test> <mig-3@example.test>",
+            body_html="<p>Final cutover checklist attached. Ready for Saturday execution.</p>",
+            body_text="Final cutover checklist attached. Ready for Saturday execution.",
+            attachments=[AttachmentSpec("cutover-checklist.md", "text/markdown", checklist_md)],
+        ),
+        # --- Thread 2 (3 msgs): subject-normalized fallback threading without References/In-Reply-To ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Annual Budget Forecast 2026",
+            sender_name="Finance Ops",
+            sender_email="finance@example.test",
+            recipients=[RecipientSpec("Department Leads", "leads@example.test", 1)],
+            sent_at=datetime(2026, 11, 10, 8, 30, tzinfo=UTC),
+            received_at=datetime(2026, 11, 10, 8, 30, tzinfo=UTC),
+            is_read=True,
+            internet_message_id="budget-1@example.test",
+            body_html="<p>Initial infrastructure budget baseline prepared ahead of the quarterly audit.</p>",
+            body_text="Initial infrastructure budget baseline prepared ahead of the quarterly audit.",
+        ),
+        ItemSpec(
+            folder_path="Sent Items",
+            subject="Re: [Finance] Annual Budget Forecast 2026",
+            sender_name="Elena Vance",
+            sender_email="elena.vance@example.test",
+            recipients=[RecipientSpec("Finance Ops", "finance@example.test", 1)],
+            sent_at=datetime(2026, 11, 11, 10, 15, tzinfo=UTC),
+            received_at=datetime(2026, 11, 11, 10, 15, tzinfo=UTC),
+            is_read=True,
+            internet_message_id="budget-2@example.test",
+            body_html="<p>Storage growth projections updated for Q4.</p>",
+            body_text="Storage growth projections updated for Q4.",
+        ),
+        ItemSpec(
+            folder_path="Projects/2026 Rollout",
+            subject="Fwd: Annual Budget Forecast 2026",
+            sender_name="Marcus Reed",
+            sender_email="marcus.reed@example.test",
+            recipients=[RecipientSpec("Priya Sharma", "priya.sharma@example.test", 1)],
+            sent_at=datetime(2026, 11, 12, 13, 5, tzinfo=UTC),
+            received_at=datetime(2026, 11, 12, 13, 5, tzinfo=UTC),
+            is_read=False,
+            internet_message_id="budget-3@example.test",
+            body_html="<p>Forwarding for rollout capacity alignment.</p>",
+            body_text="Forwarding for rollout capacity alignment.",
+        ),
+        # --- Thread 3 (2 msgs): Meeting Request + Accepted Response ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Q4 Architecture Sign-Off",
+            message_class="IPM.Schedule.Meeting.Request",
+            sender_name="Nora Lindqvist",
+            sender_email="nora.lindqvist@example.test",
+            recipients=[
+                RecipientSpec("Elena Vance", "elena.vance@example.test", 1),
+                RecipientSpec("Kenji Sato", "kenji.sato@example.test", 1),
+                RecipientSpec("Marcus Reed", "marcus.reed@example.test", 1),
+                RecipientSpec("Priya Sharma", "priya.sharma@example.test", 1),
+                RecipientSpec("Security Review", "sec-review@example.test", 1),
+            ],
+            sent_at=datetime(2026, 12, 4, 9, 30, tzinfo=UTC),
+            received_at=datetime(2026, 12, 4, 9, 30, tzinfo=UTC),
+            start_at=datetime(2026, 12, 16, 15, 0, tzinfo=UTC),
+            end_at=datetime(2026, 12, 16, 16, 0, tzinfo=UTC),
+            location="Boardroom Nova / Video Bridge",
+            is_read=False,
+            importance=2,
+            internet_message_id="meet-arch-1@example.test",
+            body_text="Please join to finalize Q4 architecture sign-off and cutover ownership.",
+        ),
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Accepted: Q4 Architecture Sign-Off",
+            message_class="IPM.Schedule.Meeting.Resp.Pos",
+            sender_name="Kenji Sato",
+            sender_email="kenji.sato@example.test",
+            recipients=[RecipientSpec("Nora Lindqvist", "nora.lindqvist@example.test", 1)],
+            sent_at=datetime(2026, 12, 4, 10, 5, tzinfo=UTC),
+            received_at=datetime(2026, 12, 4, 10, 5, tzinfo=UTC),
+            start_at=datetime(2026, 12, 16, 15, 0, tzinfo=UTC),
+            end_at=datetime(2026, 12, 16, 16, 0, tzinfo=UTC),
+            location="Boardroom Nova / Video Bridge",
+            is_read=True,
+            internet_message_id="meet-arch-2@example.test",
+            in_reply_to="meet-arch-1@example.test",
+            references="<meet-arch-1@example.test>",
+            body_text="Accepted — I will bring the storage failover metrics.",
+        ),
+        # --- Thread 4 (1 msg): Canceled Meeting Notice ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Canceled: Legacy Sync Bridge Check",
+            message_class="IPM.Schedule.Meeting.Canceled",
+            sender_name="Marcus Reed",
+            sender_email="marcus.reed@example.test",
+            recipients=[RecipientSpec("Platform Engineering", "platform-eng@example.test", 1)],
+            sent_at=datetime(2026, 12, 2, 7, 45, tzinfo=UTC),
+            received_at=datetime(2026, 12, 2, 7, 45, tzinfo=UTC),
+            start_at=datetime(2026, 12, 11, 14, 0, tzinfo=UTC),
+            end_at=datetime(2026, 12, 11, 14, 30, tzinfo=UTC),
+            location="Bridge Room 2",
+            is_read=True,
+            importance=0,
+            internet_message_id="meet-cancel-1@example.test",
+            body_text="Legacy sync bridge was decommissioned early; canceling this recurring check-in.",
+        ),
+        # --- Thread 5 (1 msg): Office Attachment Preview Pack (DOCX, XLSX, PPTX + Save all) ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Office Attachment Preview Pack (DOCX, XLSX, PPTX)",
+            sender_name="Priya Sharma",
+            sender_email="priya.sharma@example.test",
+            recipients=[RecipientSpec("QA Team", "qa@example.test", 1)],
+            sent_at=datetime(2026, 12, 5, 11, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 5, 11, 0, tzinfo=UTC),
+            is_read=False,
+            internet_message_id="office-pack-1@example.test",
+            body_html="<p>Click any Office attachment below to preview its extracted text or use <b>Save all</b>.</p>",
+            body_text="Click any Office attachment below to preview its extracted text or use Save all.",
+            attachments=[
+                AttachmentSpec(
+                    "onboarding-guide.docx",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    guide_docx,
+                ),
+                AttachmentSpec(
+                    "regional-metrics.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    metrics_xlsx,
+                ),
+                AttachmentSpec(
+                    "product-roadmap.pptx",
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    roadmap_pptx,
+                ),
+            ],
+        ),
+        # --- Thread 6 (1 msg): Rich HTML + Inline CID + PNG/PDF/CSV/JSON + sanitizer strip ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Executive Dashboard & Media Kit",
+            sender_name="Elena Vance",
+            sender_email="elena.vance@example.test",
+            recipients=[RecipientSpec("Leadership", "leadership@example.test", 1)],
+            sent_at=datetime(2026, 12, 5, 14, 30, tzinfo=UTC),
+            received_at=datetime(2026, 12, 5, 14, 30, tzinfo=UTC),
+            is_read=True,
+            importance=2,
+            internet_message_id="media-kit-1@example.test",
+            body_html=(
+                "<style>.unused{color:red}</style>"
+                "<script>window.__stripped=1;</script>"
+                '<div><img src="cid:showcase-logo@example.test" alt="Showcase logo" width="32" height="32">'
+                "<h3>Executive Dashboard &amp; Media Kit</h3>"
+                '<div style="border-left:4px solid #1d4ed8;padding:10px 14px;background-color:#eff6ff">'
+                "Inline CID emblem above plus downloadable PNG, PDF, CSV, and JSON assets below."
+                "</div>"
+                '<p><a href="https://example.test/dashboard">Open Dashboard Reference</a></p></div>'
+            ),
+            body_text="Executive Dashboard & Media Kit: inline CID logo plus PNG, PDF, CSV, and JSON attachments.",
+            attachments=[
+                AttachmentSpec("showcase-logo.png", "image/png", logo_png, content_id="showcase-logo@example.test"),
+                AttachmentSpec("architecture-diagram.png", "image/png", arch_png),
+                AttachmentSpec("quarterly-summary.pdf", "application/pdf", summary_pdf),
+                AttachmentSpec("latency-benchmarks.csv", "text/csv", benchmarks_csv),
+                AttachmentSpec("feature-flags.json", "application/json", flags_json),
+            ],
+        ),
+        # --- Thread 7 (1 msg): Remote Image Blocking Demo ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Weekly Engineering Digest (Remote Images Blocked)",
+            sender_name="Developer Newsletter",
+            sender_email="digest@example.test",
+            recipients=[RecipientSpec("Engineering All", "eng-all@example.test", 1)],
+            sent_at=datetime(2026, 12, 5, 17, 15, tzinfo=UTC),
+            received_at=datetime(2026, 12, 5, 17, 15, tzinfo=UTC),
+            is_read=False,
+            internet_message_id="remote-img-1@example.test",
+            body_html=(
+                "<p>Both standard and obfuscated remote image URLs are blocked until you click <b>Show images</b>:</p>"
+                '<p><img src="https://example.test/media/hero-banner.png" alt="Weekly Digest Hero" width="480" height="120"></p>'
+                '<p><img src="  HTTPS://example.test/track/open.gif" alt="Tracking pixel" width="1" height="1"></p>'
+            ),
+            body_text="Weekly Engineering Digest with two remote images blocked by default.",
+        ),
+        # --- Thread 8 (1 msg): Security / Download-Only SVG, ZIP, EML + Unicode filename ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Security Policy: SVG, ZIP, EML & Unicode Attachments",
+            sender_name="AppSec Team",
+            sender_email="appsec@example.test",
+            recipients=[RecipientSpec("Platform Engineering", "platform-eng@example.test", 1)],
+            sent_at=datetime(2026, 12, 4, 15, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 4, 15, 0, tzinfo=UTC),
+            is_read=True,
+            internet_message_id="sec-att-1@example.test",
+            body_html=(
+                "<p>SVG, ZIP, and EML attachments download directly instead of opening inline; "
+                "the UTF-8 text file preserves non-ASCII characters in headers.</p>"
+            ),
+            body_text="SVG, ZIP, and EML attachments download safely; UTF-8 filename preserves Unicode.",
+            attachments=[
+                AttachmentSpec("network-topology.svg", "image/svg+xml", topology_svg),
+                AttachmentSpec("release-bundle.zip", "application/zip", bundle_zip),
+                AttachmentSpec("original-alert.eml", "message/rfc822", sample_eml),
+                AttachmentSpec("Q4 Résumé \u2013 概要.txt", "text/plain", unicode_txt),
+            ],
+        ),
+        # --- Thread 9 (1 msg): Large > 10 KB Attachment (XBLOCK + nested subnode + Sort->Largest) ---
+        ItemSpec(
+            folder_path="Projects/2026 Rollout/Engineering",
+            subject="Full Diagnostic Trace Bundle (Largest Message)",
+            sender_name="Telemetry Collector",
+            sender_email="telemetry@example.test",
+            recipients=[RecipientSpec("On-Call SRE", "sre@example.test", 1)],
+            sent_at=datetime(2026, 12, 3, 20, 15, tzinfo=UTC),
+            received_at=datetime(2026, 12, 3, 20, 15, tzinfo=UTC),
+            is_read=True,
+            internet_message_id="diag-trace-1@example.test",
+            body_html="<p>Attached is the full multi-block diagnostic log trace (~14 KB) for Sort -> Largest testing.</p>",
+            body_text="Attached is the full multi-block diagnostic log trace (~14 KB) for Sort -> Largest testing.",
+            attachments=[AttachmentSpec("diagnostic-trace.log", "text/plain", diagnostic_log)],
+        ),
+        # --- Thread 10 (1 msg): RTF-Only Body ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Legacy Client Memo (RTF-Only Body)",
+            sender_name="Legacy Gateway",
+            sender_email="gateway@example.test",
+            recipients=[RecipientSpec("Support Desk", "support@example.test", 1)],
+            sent_at=datetime(2026, 12, 1, 16, 30, tzinfo=UTC),
+            received_at=datetime(2026, 12, 1, 16, 30, tzinfo=UTC),
+            is_read=True,
+            internet_message_id="rtf-memo-1@example.test",
+            body_rtf=(
+                rb"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}"
+                rb"\pard Legacy RTF memo with \b bold\b0, \i italic\i0, caf\u233? accent, and tab:\tab verified."
+                rb"\par Second paragraph confirming RTF-to-text extraction.}"
+            ),
+        ),
+        # --- Thread 11 (1 msg): Plain-Text-Only Body with Plain-Text Trimmed Quote ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Incident Postmortem Notes (Plain-Text)",
+            sender_name="On-Call SRE",
+            sender_email="sre@example.test",
+            recipients=[RecipientSpec("Platform Engineering", "platform-eng@example.test", 1)],
+            sent_at=datetime(2026, 12, 4, 12, 40, tzinfo=UTC),
+            received_at=datetime(2026, 12, 4, 12, 40, tzinfo=UTC),
+            is_read=False,
+            importance=2,
+            internet_message_id="plain-quote-1@example.test",
+            body_text=(
+                "Root cause confirmed: connection pool limit set too low during peak load.\n"
+                "Action items:\n"
+                "1. Raise pool cap to 64.\n"
+                "2. Add saturation alert.\n\n"
+                "-----Original Message-----\n"
+                "From: On-Call SRE\n"
+                "Sent: Dec 4, 2026 08:00 AM\n"
+                "Please share the postmortem summary once verified."
+            ),
+        ),
+        # --- Thread 12 (1 msg): Collapsible Long To/Cc Recipient Lists ---
+        ItemSpec(
+            folder_path="Sent Items",
+            subject="Company All-Hands: 2026 Year-End Milestones",
+            sender_name="Elena Vance",
+            sender_email="elena.vance@example.test",
+            recipients=[
+                RecipientSpec("Nora Lindqvist", "nora.lindqvist@example.test", 1),
+                RecipientSpec("Marcus Reed", "marcus.reed@example.test", 1),
+                RecipientSpec("Kenji Sato", "kenji.sato@example.test", 1),
+                RecipientSpec("Priya Sharma", "priya.sharma@example.test", 1),
+                RecipientSpec("Samira Khan", "samira.khan@example.test", 1),
+                RecipientSpec("David Kim", "david.kim@example.test", 1),
+                RecipientSpec("Board Observers", "board@example.test", 2),
+                RecipientSpec("People Ops", "people@example.test", 2),
+                RecipientSpec("Finance Ops", "finance@example.test", 2),
+                RecipientSpec("Legal Counsel", "legal@example.test", 2),
+            ],
+            sent_at=datetime(2026, 11, 25, 18, 0, tzinfo=UTC),
+            received_at=datetime(2026, 11, 25, 18, 0, tzinfo=UTC),
+            is_read=True,
+            internet_message_id="allhands-1@example.test",
+            body_html="<p>Thank you across all teams for hitting every Q4 reliability milestone ahead of schedule.</p>",
+            body_text="Thank you across all teams for hitting every Q4 reliability milestone ahead of schedule.",
+        ),
+        # --- Thread 13 (1 msg): Multilingual Unicode for Bundled Noto PDF Fonts ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Global Release Notes — Résumé / Ελληνικά / Москва / नमस्ते / العربية / 中文",
+            sender_name="Localization Bot",
+            sender_email="l10n@example.test",
+            recipients=[RecipientSpec("Global Teams", "global@example.test", 1)],
+            sent_at=datetime(2026, 12, 5, 9, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 5, 9, 0, tzinfo=UTC),
+            is_read=True,
+            internet_message_id="unicode-1@example.test",
+            body_html=(
+                "<p>Latin: Café résumé naïve</p>"
+                "<p>Greek: Ελληνικά τεκμηρίωση</p>"
+                "<p>Cyrillic: Москва проверка PDF</p>"
+                "<p>Devanagari: नमस्ते दुनिया</p>"
+                '<p dir="rtl">Arabic: مرحبا بالعالم</p>'
+                "<p>Chinese: 中文测试发布说明</p>"
+            ),
+            body_text=(
+                "Latin: Café résumé naïve\n"
+                "Greek: Ελληνικά τεκμηρίωση\n"
+                "Cyrillic: Москва проверка PDF\n"
+                "Devanagari: नमस्ते दुनिया\n"
+                "Arabic: مرحبا بالعالم\n"
+                "Chinese: 中文测试发布说明"
+            ),
+        ),
+        # --- Thread 14 (1 msg): Draft, newest timestamp ---
+        ItemSpec(
+            folder_path="Drafts",
+            subject="Draft: Q1 2027 Hiring Plan",
+            sender_name="Elena Vance",
+            sender_email="elena.vance@example.test",
+            recipients=[RecipientSpec("People Ops", "people@example.test", 1)],
+            sent_at=datetime(2026, 12, 6, 8, 15, tzinfo=UTC),
+            received_at=datetime(2026, 12, 6, 8, 15, tzinfo=UTC),
+            is_read=True,
+            importance=0,
+            internet_message_id="draft-hiring-1@example.test",
+            body_text="Draft headcount plan: 2 storage systems engineers, 1 desktop reliability engineer.",
+        ),
+        # --- Thread 15 (1 msg): Attachment-Only / Empty Body ---
+        ItemSpec(
+            folder_path="Inbox",
+            subject="Scanned Receipt (Attachment Only)",
+            sender_name="Expense Scanner",
+            sender_email="scanner@example.test",
+            recipients=[RecipientSpec("Finance Ops", "finance@example.test", 1)],
+            sent_at=datetime(2026, 11, 29, 13, 20, tzinfo=UTC),
+            received_at=datetime(2026, 11, 29, 13, 20, tzinfo=UTC),
+            is_read=True,
+            importance=0,
+            internet_message_id="receipt-1@example.test",
+            attachments=[AttachmentSpec("receipt-scan.png", "image/png", receipt_png)],
+        ),
+        # --- Thread 16 (1 msg): Historical 2025 Email in Archive/2025 (Date Filter & Sort->Oldest) ---
+        ItemSpec(
+            folder_path="Archive/2025",
+            subject="2025 Quarterly Audit Sign-Off",
+            sender_name="Compliance Team",
+            sender_email="compliance@example.test",
+            recipients=[RecipientSpec("Elena Vance", "elena.vance@example.test", 1)],
+            sent_at=datetime(2025, 10, 14, 15, 0, tzinfo=UTC),
+            received_at=datetime(2025, 10, 14, 15, 0, tzinfo=UTC),
+            is_read=True,
+            internet_message_id="audit-2025@example.test",
+            body_html="<p>2025 annual security and archive retention audit closed with zero findings.</p>",
+            body_text="2025 annual security and archive retention audit closed with zero findings.",
+        ),
+        # --- Thread 17 (1 msg): Mid-2026 Email (Date range + body-only phrase match) ---
+        ItemSpec(
+            folder_path="Sent Items",
+            subject="Spring Infrastructure Review",
+            sender_name="Marcus Reed",
+            sender_email="marcus.reed@example.test",
+            recipients=[RecipientSpec("Nora Lindqvist", "nora.lindqvist@example.test", 1)],
+            sent_at=datetime(2026, 3, 19, 11, 0, tzinfo=UTC),
+            received_at=datetime(2026, 3, 19, 11, 0, tzinfo=UTC),
+            is_read=True,
+            internet_message_id="spring-rev-1@example.test",
+            body_html="<p>Initial notes evaluating zero-downtime migration patterns for late-year rollout.</p>",
+            body_text="Initial notes evaluating zero-downtime migration patterns for late-year rollout.",
+        ),
+        # --- Calendar Appointments (6 items in Calendar) ---
+        ItemSpec(
+            folder_path="Calendar",
+            subject="Q4 Architecture Deep-Dive",
+            message_class="IPM.Appointment",
+            sender_name="Nora Lindqvist",
+            sender_email="nora.lindqvist@example.test",
+            recipients=[
+                RecipientSpec("Elena Vance", "elena.vance@example.test", 1),
+                RecipientSpec("Kenji Sato", "kenji.sato@example.test", 1),
+                RecipientSpec("Marcus Reed", "marcus.reed@example.test", 1),
+                RecipientSpec("Priya Sharma", "priya.sharma@example.test", 1),
+                RecipientSpec("Samira Khan", "samira.khan@example.test", 1),
+            ],
+            sent_at=datetime(2026, 12, 16, 15, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 16, 15, 0, tzinfo=UTC),
+            start_at=datetime(2026, 12, 16, 15, 0, tzinfo=UTC),
+            end_at=datetime(2026, 12, 16, 16, 30, tzinfo=UTC),
+            location="Boardroom Nova / Video Bridge",
+            body_text="Deep-dive walkthrough of storage leases, PDF generation, and offline OST decoding.",
+        ),
+        ItemSpec(
+            folder_path="Calendar",
+            subject="Winter Engineering Summit",
+            message_class="IPM.Appointment",
+            sender_name="Elena Vance",
+            sender_email="elena.vance@example.test",
+            sent_at=datetime(2026, 12, 17, 0, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 17, 0, 0, tzinfo=UTC),
+            start_at=datetime(2026, 12, 17, 0, 0, tzinfo=UTC),
+            end_at=datetime(2026, 12, 19, 0, 0, tzinfo=UTC),
+            location="West Wing Convention Hall",
+            is_all_day=True,
+            body_text="Two-day all-day engineering summit and 2027 planning workshops.",
+        ),
+        ItemSpec(
+            folder_path="Calendar",
+            subject="Platform Triage (Bi-Weekly)",
+            message_class="IPM.Appointment",
+            sender_name="Marcus Reed",
+            sender_email="marcus.reed@example.test",
+            sent_at=datetime(2026, 12, 1, 9, 30, tzinfo=UTC),
+            received_at=datetime(2026, 12, 1, 9, 30, tzinfo=UTC),
+            start_at=datetime(2026, 12, 1, 9, 30, tzinfo=UTC),
+            end_at=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+            location="Online / Triage Bridge",
+            is_recurring=True,
+            recurrence_text="Occurs every 2 weeks on Tuesday and Thursday effective 12/01/2026 until 02/28/2027 from 9:30 AM to 10:00 AM.",
+            body_text="Bi-weekly triage covering incoming parser edge cases and bug reports.",
+        ),
+        ItemSpec(
+            folder_path="Calendar",
+            subject="Release War-Room Huddle",
+            message_class="IPM.Appointment",
+            sender_name="Priya Sharma",
+            sender_email="priya.sharma@example.test",
+            sent_at=datetime(2026, 12, 7, 9, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 7, 9, 0, tzinfo=UTC),
+            start_at=datetime(2026, 12, 7, 9, 0, tzinfo=UTC),
+            end_at=datetime(2026, 12, 7, 9, 15, tzinfo=UTC),
+            location="War Room A",
+            is_recurring=True,
+            recurrence_text="Occurs every weekday effective 12/07/2026 until 12/18/2026 from 9:00 AM to 9:15 AM.",
+            body_text="Weekday release readiness check-in.",
+        ),
+        ItemSpec(
+            folder_path="Calendar",
+            subject="Canary Metrics Check",
+            message_class="IPM.Appointment",
+            sender_name="Kenji Sato",
+            sender_email="kenji.sato@example.test",
+            sent_at=datetime(2026, 12, 3, 16, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 3, 16, 0, tzinfo=UTC),
+            start_at=datetime(2026, 12, 3, 16, 0, tzinfo=UTC),
+            end_at=datetime(2026, 12, 3, 16, 30, tzinfo=UTC),
+            location="Observability Room",
+            is_recurring=True,
+            recurrence_text="Occurs every 3 days effective 12/03/2026 until 12/21/2026 from 4:00 PM to 4:30 PM.",
+            body_text="Check error rates, memory usage, and search latency every 3 days.",
+        ),
+        ItemSpec(
+            folder_path="Calendar",
+            subject="Annual Security Certificate Renewal",
+            message_class="IPM.Appointment",
+            sender_name="AppSec Team",
+            sender_email="appsec@example.test",
+            sent_at=datetime(2025, 12, 15, 11, 0, tzinfo=UTC),
+            received_at=datetime(2025, 12, 15, 11, 0, tzinfo=UTC),
+            start_at=datetime(2025, 12, 15, 11, 0, tzinfo=UTC),
+            end_at=datetime(2025, 12, 15, 12, 0, tzinfo=UTC),
+            location="Security Ops Center",
+            is_recurring=True,
+            recurrence_text="Occurs every December 15 effective 12/15/2025 until 12/15/2028 from 11:00 AM to 12:00 PM.",
+            body_text="Annual code-signing and TLS root certificate rotation window.",
+        ),
+        # --- Contacts (4 items in Contacts) ---
+        ItemSpec(
+            folder_path="Contacts",
+            subject="Elena Vance",
+            message_class="IPM.Contact",
+            given_name="Elena",
+            surname="Vance",
+            contact_name="Elena Vance",
+            contact_email="elena.vance@example.test",
+            contact_phone="+1-555-0110",
+            contact_mobile="+1-555-0190",
+            contact_company="Example Technologies",
+            contact_title="VP of Engineering",
+            contact_department="Platform & Core",
+            contact_office="Tower B, Suite 800",
+            contact_manager="Chief Executive Officer",
+            body_text="Executive sponsor for PST Viewer and desktop releases.",
+        ),
+        ItemSpec(
+            folder_path="Contacts",
+            subject="Kenji Sato",
+            message_class="IPM.Contact",
+            given_name="Kenji",
+            surname="Sato",
+            contact_name="Kenji Sato",
+            contact_email="kenji.sato@example.test",
+            contact_phone="+1-555-0124",
+            contact_mobile="+1-555-0184",
+            contact_company="Example Technologies",
+            contact_title="Principal Storage Architect",
+            contact_department="Storage Infrastructure",
+            contact_office="Building 4, Floor 3",
+            contact_manager="Elena Vance",
+            body_text="Point of contact for NDB storage format and archival pipelines.",
+        ),
+        ItemSpec(
+            folder_path="Contacts",
+            subject="Priya Sharma",
+            message_class="IPM.Contact",
+            given_name="Priya",
+            surname="Sharma",
+            contact_name="Priya Sharma",
+            contact_email="priya.sharma@example.test",
+            contact_phone="+1-555-0136",
+            contact_mobile="+1-555-0166",
+            contact_company="Example Technologies",
+            contact_title="Staff Release Engineer",
+            contact_department="Desktop & Packaging",
+            contact_office="Building 2, Floor 2",
+            contact_manager="Elena Vance",
+            body_text="Coordinates macOS notarization, Windows installers, and QA checklists.",
+        ),
+        ItemSpec(
+            folder_path="Contacts",
+            subject="External Press Desk",
+            message_class="IPM.Contact",
+            contact_name="External Press Desk",
+            body_text="Minimal contact entry with only display name and notes populated.",
+        ),
+        # --- Tasks (5 items in Tasks — all 5 Outlook task statuses) ---
+        ItemSpec(
+            folder_path="Tasks",
+            subject="Prepare 2027 disaster recovery drill",
+            message_class="IPM.Task",
+            sent_at=datetime(2026, 12, 4, 10, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 4, 10, 0, tzinfo=UTC),
+            start_at=datetime(2027, 1, 4, 9, 0, tzinfo=UTC),
+            end_at=datetime(2027, 1, 15, 17, 0, tzinfo=UTC),
+            task_status=0,  # Not started
+            task_percent=0.0,
+            task_owner="Kenji Sato",
+            is_complete=False,
+            body_text="Schedule failover tabletop exercise across primary and cold backup regions.",
+        ),
+        ItemSpec(
+            folder_path="Tasks",
+            subject="Rotate staging TLS certificates",
+            message_class="IPM.Task",
+            sent_at=datetime(2026, 11, 1, 10, 0, tzinfo=UTC),
+            received_at=datetime(2026, 11, 1, 10, 0, tzinfo=UTC),
+            start_at=datetime(2026, 11, 2, 9, 0, tzinfo=UTC),
+            end_at=datetime(2026, 11, 15, 17, 0, tzinfo=UTC),
+            task_status=1,  # In progress (past due)
+            task_percent=0.65,
+            task_owner="Marcus Reed",
+            is_complete=False,
+            body_text="Renew intermediate staging certificates and verify automated ACME hooks.",
+        ),
+        ItemSpec(
+            folder_path="Tasks",
+            subject="Weekly compliance evidence check",
+            message_class="IPM.Task",
+            sent_at=datetime(2026, 12, 3, 12, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 3, 12, 0, tzinfo=UTC),
+            start_at=datetime(2026, 12, 1, 9, 0, tzinfo=UTC),
+            end_at=datetime(2026, 12, 20, 17, 0, tzinfo=UTC),
+            task_status=3,  # Waiting on someone
+            task_percent=0.40,
+            task_owner="Nora Lindqvist",
+            is_complete=False,
+            is_recurring=True,
+            body_text="Waiting on third-party audit attestation upload.",
+        ),
+        ItemSpec(
+            folder_path="Tasks",
+            subject="Evaluate archival cold-storage tier",
+            message_class="IPM.Task",
+            sent_at=datetime(2026, 12, 2, 11, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 2, 11, 0, tzinfo=UTC),
+            task_status=4,  # Deferred (no due date)
+            task_percent=0.15,
+            task_owner="Priya Sharma",
+            is_complete=False,
+            body_text="Deferred until Q1 budget review completes; no due date assigned.",
+        ),
+        ItemSpec(
+            folder_path="Tasks",
+            subject="Publish v2026.12 changelog & notices",
+            message_class="IPM.Task",
+            sent_at=datetime(2026, 11, 20, 10, 0, tzinfo=UTC),
+            received_at=datetime(2026, 11, 20, 10, 0, tzinfo=UTC),
+            start_at=datetime(2026, 11, 21, 9, 0, tzinfo=UTC),
+            end_at=datetime(2026, 12, 1, 17, 0, tzinfo=UTC),
+            completed_at=datetime(2026, 11, 30, 16, 0, tzinfo=UTC),
+            task_status=2,  # Complete
+            task_percent=1.0,
+            task_owner="Elena Vance",
+            is_complete=True,
+            body_text="Verified NOTICE, CLA, and third-party license attribution bundle.",
+        ),
+        # --- Notes (3 items in Notes) ---
+        ItemSpec(
+            folder_path="Notes",
+            subject="Viewer Feature Testing Checklist",
+            message_class="IPM.StickyNote",
+            sent_at=datetime(2026, 12, 5, 18, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 5, 18, 0, tzinfo=UTC),
+            body_text=(
+                "1. Mail & Threads: open 4-message cross-folder migration thread & 3-message budget thread.\n"
+                "2. Attachments: preview DOCX, XLSX, PPTX, PNG, PDF, CSV, JSON; download SVG, ZIP, EML.\n"
+                "3. Remote Images: toggle Show/Hide images in Weekly Engineering Digest.\n"
+                "4. Calendar: inspect Dec 15 (+2 more), multi-day summit, daily/weekdays/weekly/yearly rules.\n"
+                "5. Exports: test PDF, EML, EML ZIP, MBOX, CSV, ICS, and VCF."
+            ),
+        ),
+        ItemSpec(
+            folder_path="Notes",
+            subject="Production Cutover Rollback Commands",
+            message_class="IPM.StickyNote",
+            sent_at=datetime(2026, 12, 4, 19, 30, tzinfo=UTC),
+            received_at=datetime(2026, 12, 4, 19, 30, tzinfo=UTC),
+            body_text=(
+                "Step 1: Flip read-only traffic weight back to primary cluster.\n\n"
+                "Step 2: Pause shadow queue consumers and drain pending retries.\n\n"
+                "Step 3: Capture snapshot logs before restarting workers."
+            ),
+        ),
+        ItemSpec(
+            folder_path="Notes",
+            subject="Multilingual Scratchpad",
+            message_class="IPM.StickyNote",
+            sent_at=datetime(2026, 12, 3, 14, 0, tzinfo=UTC),
+            received_at=datetime(2026, 12, 3, 14, 0, tzinfo=UTC),
+            body_text="Café résumé · Ελληνικά · Москва · नमस्ते · مرحبا · 中文笔记",
+        ),
+    ]
+
+    return build_pst(
+        "Feature Showcase (All-in-One Sample)",
+        [
+            "Inbox",
+            "Sent Items",
+            "Drafts",
+            "Archive/2025",
+            "Projects/2026 Rollout/Engineering",
+            "Empty Folder",
+            "Calendar",
+            "Contacts",
+            "Tasks",
+            "Notes",
+        ],
+        items,
+        crypt_method=1,  # NDB_CRYPT_PERMUTE (compressible)
+        password_flag=0,
+    )
+
+
 def generate(output_dir: Path = SAMPLES_DIR) -> dict[str, str]:
     output_dir.mkdir(parents=True, exist_ok=True)
     builders = {
         "workplace-full.pst": _workplace_full,
         "support-desk.pst": _support_desk,
         "offline-cache.ost": _offline_cache_ost,
+        "feature-showcase.pst": _feature_showcase,
     }
     hashes: dict[str, str] = {}
     for filename, builder in builders.items():

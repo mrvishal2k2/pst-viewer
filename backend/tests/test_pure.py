@@ -44,6 +44,11 @@ def test_as_text_handles_cp1252() -> None:
     assert as_text("Caf\xe9".encode("cp1252")) == "Caf\xe9"
 
 
+def test_as_text_ignores_trailing_nul_on_short_ascii() -> None:
+    assert as_text(b"{\\rtf1\\ansi Hello}\x00") == "{\\rtf1\\ansi Hello}"
+    assert as_text(b"\x00\x00") == ""
+
+
 def test_filetime_round_trip() -> None:
     value = 133724121740000000
     assert filetime_to_datetime(value) is not None

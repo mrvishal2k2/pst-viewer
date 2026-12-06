@@ -93,15 +93,37 @@ function overview(): Overview {
 }
 
 describe("MessageBody", () => {
-  it("renders the transport headers and an oversized-body notice", () => {
+  it("toggles transport headers from the header bar and shows oversized-body notice", () => {
     render(
       <MessageBody
         message={message({ headers: "Subject: Quarterly report\nFrom: alice@example.com", body_oversized: true })}
       />,
     );
+    const toggle = screen.getByRole("button", { name: "Headers" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/Subject: Quarterly report/)).not.toBeInTheDocument();
+    expect(screen.getByText(/showing its plain-text body/)).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Message headers")).toBeInTheDocument();
     expect(screen.getByText(/Subject: Quarterly report/)).toBeInTheDocument();
-    expect(screen.getByText(/showing its plain-text body/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide message headers" }));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/Subject: Quarterly report/)).not.toBeInTheDocument();
+  });
+
+  it("hides the headers toggle and panel when showHeader is false", () => {
+    render(
+      <MessageBody
+        showHeader={false}
+        message={message({ headers: "Subject: Quarterly report\nFrom: alice@example.com" })}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Headers" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Message headers")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Subject: Quarterly report/)).not.toBeInTheDocument();
   });
 
   it("reveals and hides remote images found inside quoted HTML", () => {
