@@ -15,6 +15,24 @@ Open source under the **GNU AGPL-3.0-or-later**. See [License](#license).
 
 ---
 
+## Screenshots
+
+Captured locally using the synthetic fixtures in [samples/](samples/README.md) (`feature-showcase.pst` and `workplace-full.pst`).
+
+**Mail reader, threaded conversations, and multi-archive switcher**
+
+![PST Viewer mail reader with multi-archive switcher, folder tree, thread list, and attachment preview](docs/screenshots/mail-reader.png)
+
+**Calendar month grid, recurring events, and appointment details**
+
+![PST Viewer calendar view showing December 2026 grid and recurring event details](docs/screenshots/calendar-view.png)
+
+**Open archive dialog with local-only processing and recent files**
+
+![PST Viewer open archive modal with file picker, recent archives, and local privacy notice](docs/screenshots/open-archive.png)
+
+---
+
 ## Why this exists
 
 Most free PST viewers are Windows-only, closed source, or both. Most online
