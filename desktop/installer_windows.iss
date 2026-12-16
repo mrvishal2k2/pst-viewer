@@ -1,6 +1,6 @@
 ; Inno Setup script for PST Viewer (Windows x64, per-user install, no UAC required)
 #define MyAppName "PST Viewer"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "PST Viewer"
 #define MyAppExeName "PST Viewer.exe"
 

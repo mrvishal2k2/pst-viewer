@@ -17,6 +17,9 @@ Confirm before tagging:
       - `frontend/package.json` (`version`)
       - `desktop/pst_viewer.spec` (`CFBundleShortVersionString`)
       - `desktop/installer_windows.iss` (`MyAppVersion`)
+      - `rust-rewrite/desktop/src-tauri/tauri.conf.json` (`version`)
+      - `rust-rewrite/desktop/package.json` (`version`)
+      - `rust-rewrite/Cargo.toml` and `rust-rewrite/desktop/src-tauri/Cargo.toml` (`version`)
 
 ## 2. Verify CI on `main` and tag the release
 
@@ -27,7 +30,7 @@ git tag -a vX.Y.Z -m "PST Viewer X.Y.Z"
 git push origin vX.Y.Z
 ```
 
-The `.github/workflows/desktop.yml` workflow builds macOS and Windows bundles (both the standard Python/PyInstaller builds and the `-rust` Tauri builds), smoke-tests the packaged apps, checks bundled notices, generates `SHA256SUMS.txt`, and publishes the GitHub Release with:
+The `.github/workflows/desktop.yml` workflow builds macOS and Windows bundles (both the standard Python/PyInstaller builds and the `-rust` Tauri builds), smoke-tests the packaged apps, checks bundled notices, generates `SHA256SUMS.txt`, and drafts the GitHub Release with:
 
 - `PST-Viewer-macos.dmg` & `PST-Viewer-macos.zip`
 - `PST-Viewer-windows-setup.exe` & `PST-Viewer-windows.zip`

@@ -279,11 +279,12 @@ jobs:
           (cd release && sha256sum *) > SHA256SUMS.txt
           mv SHA256SUMS.txt release/SHA256SUMS.txt
           ls -l release
-      - name: Publish the release
+      - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" \
+            --draft \
             --title "PST Viewer $GITHUB_REF_NAME" \
-            --notes $'Preview desktop builds for macOS and Windows.\n\n**Standard builds (Python + libpff):**\n- **macOS:** `PST-Viewer-macos.dmg` (disk image) or `PST-Viewer-macos.zip` (`PST Viewer.app`)\n- **Windows:** `PST-Viewer-windows-setup.exe` (per-user installer) or `PST-Viewer-windows.zip` (portable)\n\n**Rust builds (Tauri, faster startup & lower memory):**\n- **macOS:** `PST-Viewer-rust-macos.dmg` (disk image) or `PST-Viewer-rust-macos.zip` (`PST Viewer.app`)\n- **Windows:** `PST-Viewer-rust-windows-setup.exe` (installer) or `PST-Viewer-rust-windows.zip` (portable)\n\n- **Checksums:** `SHA256SUMS.txt`\n\nThese preview builds are unsigned (Control-click → Open on macOS; More info → Run anyway on Windows). See `desktop/SIGNING.md`.'
+            --notes $'Preview desktop builds for macOS and Windows.\n\n**Standard builds (Python + libpff):**\n- **macOS:** `PST-Viewer-macos.dmg` (disk image) or `PST-Viewer-macos.zip` (`PST Viewer.app`)\n- **Windows:** `PST-Viewer-windows-setup.exe` (per-user installer) or `PST-Viewer-windows.zip` (portable)\n\n**Rust builds (Tauri, faster startup & lower memory):**\n- **macOS:** `PST-Viewer-rust-macos.dmg` (disk image) or `PST-Viewer-rust-macos.zip` (`PST Viewer.app`)\n- **Windows:** `PST-Viewer-rust-windows-setup.exe` (installer) or `PST-Viewer-rust-windows.zip` (portable)\n\n- **Checksums:** `SHA256SUMS.txt`\n\nThese preview builds are unsigned (on macOS, use **System Settings → Privacy & Security → Open Anyway** or run `xattr -cr "/Applications/PST Viewer.app"`; on Windows, choose **More info → Run anyway**). See `desktop/SIGNING.md`.'
