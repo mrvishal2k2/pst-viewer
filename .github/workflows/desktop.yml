@@ -95,8 +95,6 @@ jobs:
         run: npm --prefix frontend run build
       - name: Build app
         run: python -m PyInstaller --clean --noconfirm desktop/pst_viewer.spec
-      - name: Verify macOS bundle signature
-        run: codesign --verify --deep --strict --verbose=4 "dist/PST Viewer.app"
       - name: Smoke test PDF export and archive switching
         run: python scripts/smoke_desktop.py "dist/PST Viewer/PST Viewer.exe"
       - name: Check bundled notices
