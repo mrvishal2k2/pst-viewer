@@ -82,7 +82,7 @@ Prebuilt desktop releases for **macOS** and **Windows** (no Python, Node, or ter
 - **Windows:** `PST-Viewer-windows-setup.exe` / `PST-Viewer-windows.zip` (standard Python + `libpff`), or `PST-Viewer-rust-windows-setup.exe` / `PST-Viewer-rust-windows.zip` (faster Rust + Tauri build)
 - **Checksums:** `SHA256SUMS.txt` is attached to every release to verify downloads.
 
-Preview builds are currently **unsigned**: on macOS, Control-click → **Open** on first launch; on Windows, choose **More info → Run anyway** if SmartScreen prompts (see [desktop/SIGNING.md](desktop/SIGNING.md)).
+Preview builds are currently **unsigned**: on macOS, if Gatekeeper blocks the first launch, open **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr "/Applications/PST Viewer.app"`); on Windows, choose **More info → Run anyway** if SmartScreen prompts (see [desktop/SIGNING.md](desktop/SIGNING.md)).
 
 Want to try it without opening a personal mailbox? Open any of the synthetic fixtures in [samples/](samples/README.md) (such as `samples/feature-showcase.pst`).
 

@@ -42,6 +42,8 @@ jobs:
         run: npm --prefix frontend run build
       - name: Build app
         run: python -m PyInstaller --clean --noconfirm desktop/pst_viewer.spec
+      - name: Verify macOS bundle signature
+        run: codesign --verify --deep --strict --verbose=4 "dist/PST Viewer.app"
       - name: Smoke test PDF export and archive switching
         run: python scripts/smoke_desktop.py "dist/PST Viewer.app/Contents/MacOS/PST Viewer"
       - name: Check bundled notices
@@ -93,6 +95,8 @@ jobs:
         run: npm --prefix frontend run build
       - name: Build app
         run: python -m PyInstaller --clean --noconfirm desktop/pst_viewer.spec
+      - name: Verify macOS bundle signature
+        run: codesign --verify --deep --strict --verbose=4 "dist/PST Viewer.app"
       - name: Smoke test PDF export and archive switching
         run: python scripts/smoke_desktop.py "dist/PST Viewer/PST Viewer.exe"
       - name: Check bundled notices
@@ -157,6 +161,11 @@ jobs:
           cp -R frontend/dist rust-rewrite/crates/server/static
       - name: Build Rust macOS app
         run: npm --prefix rust-rewrite/desktop run tauri build -- --bundles app
+      - name: Ad-hoc sign and verify Rust macOS app bundle
+        run: |
+          app="rust-rewrite/desktop/src-tauri/target/release/bundle/macos/PST Viewer.app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict --verbose=4 "$app"
       - name: Smoke test Rust macOS app
         run: python scripts/smoke_desktop.py "rust-rewrite/desktop/src-tauri/target/release/bundle/macos/PST Viewer.app/Contents/MacOS/pst-viewer-desktop"
       - name: Check bundled notices and static assets
