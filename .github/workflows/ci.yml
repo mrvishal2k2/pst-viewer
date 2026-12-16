@@ -57,6 +57,34 @@ jobs:
       - name: Build
         run: npm --prefix frontend run build
 
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-rewrite
+      - name: Verify Rust static assets match frontend build
+        run: |
+          npm ci --prefix frontend --include=dev
+          npm --prefix frontend run build
+          diff -ru frontend/dist rust-rewrite/static
+      - name: Clippy
+        working-directory: rust-rewrite
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        working-directory: rust-rewrite
+        run: cargo test --workspace
+
   dependencies:
     runs-on: ubuntu-latest
     steps:

@@ -27,12 +27,12 @@ git tag -a vX.Y.Z -m "PST Viewer X.Y.Z"
 git push origin vX.Y.Z
 ```
 
-The `.github/workflows/desktop.yml` workflow builds macOS and Windows bundles, smoke-tests the packaged apps, checks bundled notices, generates `SHA256SUMS.txt`, and publishes the GitHub Release with:
+The `.github/workflows/desktop.yml` workflow builds macOS and Windows bundles (both the standard Python/PyInstaller builds and the `-rust` Tauri builds), smoke-tests the packaged apps, checks bundled notices, generates `SHA256SUMS.txt`, and publishes the GitHub Release with:
 
-- `PST-Viewer-macos.dmg`
-- `PST-Viewer-macos.zip`
-- `PST-Viewer-windows-setup.exe`
-- `PST-Viewer-windows.zip`
+- `PST-Viewer-macos.dmg` & `PST-Viewer-macos.zip`
+- `PST-Viewer-windows-setup.exe` & `PST-Viewer-windows.zip`
+- `PST-Viewer-rust-macos.dmg` & `PST-Viewer-rust-macos.zip`
+- `PST-Viewer-rust-windows-setup.exe` & `PST-Viewer-rust-windows.zip`
 - `SHA256SUMS.txt`
 
 ## 3. Signing

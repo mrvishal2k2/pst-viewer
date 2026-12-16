@@ -13,8 +13,14 @@ htmlcov/
 node_modules/
 frontend/dist/
 dist/
+!rust-rewrite/desktop/dist/
+!rust-rewrite/desktop/dist/index.html
 build/
 *.tsbuildinfo
+
+# Rust
+target/
+rust-rewrite/desktop/src-tauri/gen/
 
 # App data
 data/

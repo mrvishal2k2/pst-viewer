@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PST Viewer",
+  "version": "0.1.0",
+  "identifier": "ai.pstviewer.desktop",
+  "build": {
+    "beforeDevCommand": "",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "../../../desktop/icon.icns",
+      "../../../desktop/icon.ico",
+      "../../../desktop/icon.png"
+    ],
+    "resources": {
+      "../../static/": "static/",
+      "../../crates/server/fonts/": "fonts/",
+      "../../../LICENSE": "LICENSE",
+      "../../../NOTICE": "NOTICE"
+    },
+    "fileAssociations": [
+      {
+        "ext": ["pst", "ost"],
+        "name": "Outlook Data File",
+        "description": "Microsoft Outlook PST/OST Archive",
+        "role": "Viewer"
+      }
+    ]
+  }
+}

@@ -7,6 +7,7 @@ on:
       - "backend/**"
       - "desktop/**"
       - "frontend/**"
+      - "rust-rewrite/**"
       - "scripts/smoke_desktop.py"
       - ".github/workflows/desktop.yml"
   push:
@@ -125,9 +126,138 @@ jobs:
             dist/PST-Viewer-windows.zip
             dist/PST-Viewer-windows-setup.exe
 
+  rust-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            rust-rewrite/desktop/package-lock.json
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-rewrite/desktop/src-tauri
+      - name: Install frontend & Tauri CLI dependencies
+        run: |
+          npm ci --prefix frontend --include=dev
+          npm ci --prefix rust-rewrite/desktop
+      - name: Build and sync frontend
+        run: |
+          npm --prefix frontend run build
+          rm -rf rust-rewrite/static rust-rewrite/crates/server/static
+          cp -R frontend/dist rust-rewrite/static
+          cp -R frontend/dist rust-rewrite/crates/server/static
+      - name: Build Rust macOS app
+        run: npm --prefix rust-rewrite/desktop run tauri build -- --bundles app
+      - name: Smoke test Rust macOS app
+        run: python scripts/smoke_desktop.py "rust-rewrite/desktop/src-tauri/target/release/bundle/macos/PST Viewer.app/Contents/MacOS/pst-viewer-desktop"
+      - name: Check bundled notices and static assets
+        run: |
+          app="rust-rewrite/desktop/src-tauri/target/release/bundle/macos/PST Viewer.app"
+          test -f "$app/Contents/Resources/LICENSE"
+          test -f "$app/Contents/Resources/NOTICE"
+          test -f "$app/Contents/Resources/fonts/OFL.txt"
+          test -f "$app/Contents/Resources/fonts/OFL-CJK.txt"
+          test -f "$app/Contents/Resources/static/index.html"
+      - name: Zip app and build DMG
+        run: |
+          mkdir -p dist
+          app="rust-rewrite/desktop/src-tauri/target/release/bundle/macos/PST Viewer.app"
+          ditto -c -k --keepParent "$app" "dist/PST-Viewer-rust-macos.zip"
+          stage=$(mktemp -d)
+          ditto "$app" "$stage/PST Viewer.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "PST Viewer" -srcfolder "$stage" -ov -format UDZO "dist/PST-Viewer-rust-macos.dmg"
+          hdiutil verify "dist/PST-Viewer-rust-macos.dmg"
+          rm -rf "$stage"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PST-Viewer-rust-macos
+          path: |
+            dist/PST-Viewer-rust-macos.zip
+            dist/PST-Viewer-rust-macos.dmg
+
+  rust-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            rust-rewrite/desktop/package-lock.json
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-rewrite/desktop/src-tauri
+      - name: Install frontend & Tauri CLI dependencies
+        shell: pwsh
+        run: |
+          npm ci --prefix frontend --include=dev
+          npm ci --prefix rust-rewrite/desktop
+      - name: Build and sync frontend
+        shell: pwsh
+        run: |
+          npm --prefix frontend run build
+          if (Test-Path "rust-rewrite\static") { Remove-Item -Recurse -Force "rust-rewrite\static" }
+          if (Test-Path "rust-rewrite\crates\server\static") { Remove-Item -Recurse -Force "rust-rewrite\crates\server\static" }
+          Copy-Item -Recurse -Force "frontend\dist" "rust-rewrite\static"
+          Copy-Item -Recurse -Force "frontend\dist" "rust-rewrite\crates\server\static"
+      - name: Build Rust Windows app and installer
+        shell: pwsh
+        run: npm --prefix rust-rewrite/desktop run tauri build -- --bundles nsis
+      - name: Stage portable bundle and smoke test
+        shell: pwsh
+        run: |
+          $stage = "dist\PST-Viewer-rust-portable\PST Viewer"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Force "rust-rewrite\desktop\src-tauri\target\release\pst-viewer-desktop.exe" "$stage\PST Viewer.exe"
+          Copy-Item -Recurse -Force "rust-rewrite\static" "$stage\static"
+          Copy-Item -Recurse -Force "rust-rewrite\crates\server\fonts" "$stage\fonts"
+          Copy-Item -Force "LICENSE" "$stage\LICENSE"
+          Copy-Item -Force "NOTICE" "$stage\NOTICE"
+          python scripts/smoke_desktop.py "$stage\PST Viewer.exe"
+      - name: Check bundled notices and static assets
+        shell: pwsh
+        run: |
+          $stage = "dist\PST-Viewer-rust-portable\PST Viewer"
+          if (-not (Test-Path "$stage\LICENSE")) { throw "LICENSE missing" }
+          if (-not (Test-Path "$stage\NOTICE")) { throw "NOTICE missing" }
+          if (-not (Test-Path "$stage\fonts\OFL.txt")) { throw "font license missing" }
+          if (-not (Test-Path "$stage\fonts\OFL-CJK.txt")) { throw "CJK font license missing" }
+          if (-not (Test-Path "$stage\static\index.html")) { throw "static frontend missing" }
+      - name: Package zip and setup installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Compress-Archive -Path "dist\PST-Viewer-rust-portable\PST Viewer" -DestinationPath "dist\PST-Viewer-rust-windows.zip" -Force
+          $nsis = Get-ChildItem "rust-rewrite\desktop\src-tauri\target\release\bundle\nsis\*-setup.exe" | Select-Object -First 1
+          if (-not $nsis) { throw "NSIS setup installer not found" }
+          Copy-Item -Force $nsis.FullName "dist\PST-Viewer-rust-windows-setup.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PST-Viewer-rust-windows
+          path: |
+            dist/PST-Viewer-rust-windows.zip
+            dist/PST-Viewer-rust-windows-setup.exe
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, windows]
+    needs: [macos, windows, rust-macos, rust-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -149,4 +279,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "PST Viewer $GITHUB_REF_NAME" \
-            --notes $'Preview desktop builds for macOS and Windows.\n\n- **macOS:** `PST-Viewer-macos.dmg` (disk image) or `PST-Viewer-macos.zip` (`PST Viewer.app`)\n- **Windows:** `PST-Viewer-windows-setup.exe` (per-user installer) or `PST-Viewer-windows.zip` (portable)\n- **Checksums:** `SHA256SUMS.txt`\n\nThese preview builds are unsigned (Control-click → Open on macOS; More info → Run anyway on Windows). See `desktop/SIGNING.md`.'
+            --notes $'Preview desktop builds for macOS and Windows.\n\n**Standard builds (Python + libpff):**\n- **macOS:** `PST-Viewer-macos.dmg` (disk image) or `PST-Viewer-macos.zip` (`PST Viewer.app`)\n- **Windows:** `PST-Viewer-windows-setup.exe` (per-user installer) or `PST-Viewer-windows.zip` (portable)\n\n**Rust builds (Tauri, faster startup & lower memory):**\n- **macOS:** `PST-Viewer-rust-macos.dmg` (disk image) or `PST-Viewer-rust-macos.zip` (`PST Viewer.app`)\n- **Windows:** `PST-Viewer-rust-windows-setup.exe` (installer) or `PST-Viewer-rust-windows.zip` (portable)\n\n- **Checksums:** `SHA256SUMS.txt`\n\nThese preview builds are unsigned (Control-click → Open on macOS; More info → Run anyway on Windows). See `desktop/SIGNING.md`.'

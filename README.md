@@ -78,8 +78,8 @@ ones ask you to upload the mailbox to a server. This project is the opposite:
 
 Prebuilt desktop releases for **macOS** and **Windows** (no Python, Node, or terminal required) are published on [GitHub Releases](https://github.com/mrvishal2k2/pst-viewer/releases/latest):
 
-- **macOS:** `PST-Viewer-macos.dmg` (drag-to-Applications disk image) or `PST-Viewer-macos.zip` (`PST Viewer.app` bundle)
-- **Windows:** `PST-Viewer-windows-setup.exe` (per-user installer, registers `.pst`/`.ost` "Open with") or `PST-Viewer-windows.zip` (portable `PST Viewer\PST Viewer.exe` folder)
+- **macOS:** `PST-Viewer-macos.dmg` / `PST-Viewer-macos.zip` (standard Python + `libpff`), or `PST-Viewer-rust-macos.dmg` / `PST-Viewer-rust-macos.zip` (faster Rust + Tauri build of `PST Viewer.app`)
+- **Windows:** `PST-Viewer-windows-setup.exe` / `PST-Viewer-windows.zip` (standard Python + `libpff`), or `PST-Viewer-rust-windows-setup.exe` / `PST-Viewer-rust-windows.zip` (faster Rust + Tauri build)
 - **Checksums:** `SHA256SUMS.txt` is attached to every release to verify downloads.
 
 Preview builds are currently **unsigned**: on macOS, Control-click → **Open** on first launch; on Windows, choose **More info → Run anyway** if SmartScreen prompts (see [desktop/SIGNING.md](desktop/SIGNING.md)).
