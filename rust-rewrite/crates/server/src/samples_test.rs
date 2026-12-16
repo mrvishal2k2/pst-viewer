@@ -113,9 +113,10 @@ fn zip_entries(bytes: &[u8]) -> HashMap<String, Vec<u8>> {
     let mut map = HashMap::new();
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).expect("zip entry");
+        let name = entry.name().expect("zip entry name").into_owned();
         let mut data = Vec::new();
         entry.read_to_end(&mut data).expect("read zip entry");
-        map.insert(entry.name().to_string(), data);
+        map.insert(name, data);
     }
     map
 }

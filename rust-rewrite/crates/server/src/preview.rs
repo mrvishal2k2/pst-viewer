@@ -402,11 +402,13 @@ fn numbered_parts<R: Read + Seek>(
     archive: &ZipArchive<R>,
     pattern: &Regex,
 ) -> Result<Vec<String>, PreviewError> {
-    let names: Vec<String> = archive
-        .file_names()
-        .filter(|name| pattern.is_match(name))
-        .map(str::to_owned)
-        .collect();
+    let mut names = Vec::new();
+    for entry in archive.file_names() {
+        let name = entry.map_err(|_| PreviewError::Rejected)?;
+        if pattern.is_match(&name) {
+            names.push(name.into_owned());
+        }
+    }
     let mut keyed = Vec::with_capacity(names.len());
     for name in names {
         keyed.push((part_key(&name)?, name));
